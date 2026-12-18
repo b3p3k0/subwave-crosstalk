@@ -4,7 +4,7 @@
   "sentences": 40,
   "flags": 3,
   "scored": true,
-  "duration_s": 158.9,
+  "duration_s": 161.0,
   "I_LUFS": -16.2,
   "peak_dBFS": -4.9,
   "LRA": 2.5
@@ -33,17 +33,17 @@
    "n": 2,
    "para": 1,
    "who": "HARRIET",
-   "text": "One story at the table today: should we stop changing our clocks twice a year, and if we do, which time do we keep?",
+   "text": "One story at the table today, and it's an American one: should the United States stop changing its clocks twice a year, and if it does, which time should it keep?",
    "chosen": 0,
    "flag": false,
    "takes": [
     {
      "take": 0,
-     "file": "4765ce095651-0.wav",
-     "heard": "One story at the table today. Should we stop changing our clocks twice a year, and if we do, which time do we keep?",
+     "file": "4528c257768f-0.wav",
+     "heard": "One story at the table today, and it's an American one. Should the United States stop changing its clocks twice a year, and if it does, which time should it keep?",
      "sim": 1.0,
-     "secs": 6.16,
-     "cps": 18.67,
+     "secs": 8.29,
+     "cps": 19.54,
      "silent": false
     }
    ]
