@@ -1,0 +1,12 @@
+# your station's config and login stay local
+crosstalk.toml
+*.env
+.env
+# renders and model output
+*.wav
+*.mp3
+*.flac
+takes/
+episodes/
+__pycache__/
+*.pyc
