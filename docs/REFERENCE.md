@@ -216,8 +216,10 @@ Make both tokens with `crosstalk pair` (README, Logins). The runner holds only t
 `air`). That gives it the controls a board operator has over jingles, skip, fade, queue and the mode,
 plus admin reads. It can't change settings, upload or delete.
 
-Uploads, deletes and the checks use the prep token (`admin`). It can do nearly anything except manage
-tokens, so keep it off machines that don't need it.
+Uploads, deletes, the checks and recording through the station's voices use the prep token (`admin`). It
+has to be admin. In Subwave's scope rules, any write that isn't an on-air press, the schedule or the mixer needs
+`admin`, and so does reading `/settings` and the voice preview. It can do nearly anything except manage tokens, so
+keep it off machines that don't need it. A narrower scope for jingle uploads would be a good addition to Subwave.
 
 Once you've pressed a part, the only way to clear the queue is to restart the mixer. The runner records
 each press in `air/pressed.json` before it sends it, so it never has to rely on the station remembering

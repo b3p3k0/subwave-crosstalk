@@ -56,7 +56,7 @@ A person listens to the recording for the final check.
 
 ## Steps
 
-Keep notes as you go. They become the sources page for the episode. Each step has a "done when" so you
+Keep notes as you go. They become the episode's list of sources, wherever you publish your show notes. Each step has a "done when" so you
 know when to move on.
 
 1. Pick the stories and decide how to divide up the show. Give each part a job (headlines, a debate,
@@ -155,14 +155,14 @@ on air. Our hosts once announced when the vocals would start.
 ## Attribution
 
 Name the source out loud when you're quoting someone or giving expert advice. Do the same for a disputed
-claim or a contested number. Everything else goes on the sources page.
+claim or a contested number. Everything else goes in the episode's list of sources.
 
 At the top or the close of the show, include a line like this.
 
 "Today's show draws on reporting from [outlets, big and small] and on public records from [agencies],
-among others. Every source is listed on our website: [address, spelled the way the voice says it]."
+among others. Every source is listed [where your listeners can find them: your website, the show notes, a post]."
 
-Listen to how the voice reads your web address. You may need to spell it for the voice (see
+If you name a web address, listen to how the voice reads it. You may need to spell it for the voice (see
 `docs/REFERENCE.md`, respelling).
 
 ## The second opinion
@@ -205,9 +205,9 @@ place the error ran. Never make a quiet edit.
 
 | Kind | When | What to do |
 |---|---|---|
-| Correction | A fact that aired was wrong. | Say so at the top of the next show, before the headlines. Put a dated note on the episode's page. |
+| Correction | A fact that aired was wrong. | Say so at the top of the next show, before the headlines. Put a dated note wherever the episode's notes are published. |
 | Clarification | Every fact was right, but the wording misled listeners. | Follow the same procedure as for a correction. |
-| Update | The story was right when it aired and has since moved on. | Update the web page. Mention it on air only if the next show covers the story. |
+| Update | The story was right when it aired and has since moved on. | Add it to the episode's notes. Mention it on air only if the next show covers the story. |
 | Retraction | The item should never have run. | Follow the correction procedure as early as possible. Decide whether the audio stays up. |
 
 When someone reports an error, check it under the same two-source rule you use for any other fact.
