@@ -10,6 +10,8 @@ We designed this kit around a person who guides and an agent that does the work,
 
 Once you're set up, the agent produces each episode the day before and cron puts it on air. Your daily job is to listen and give notes. See [Running it every day](#running-it-every-day).
 
+To hear it, there are two short recordings in the [samples release](https://github.com/b3p3k0/subwave-crosstalk/releases/tag/samples-2026-12): the example episode, a debate on daylight saving time, and a light closing story from one of our real episodes.
+
 ## Contents
 
 - [How a show gets made](#how-a-show-gets-made)
