@@ -1,18 +1,16 @@
 # subwave-crosstalk
 
 A produced news round table for [Subwave](https://github.com/perminder-klair/subwave) stations.
-An anchor and two guests talk through the day's stories in your station's own voices.
-The script is written ahead of time, every fact is tied to a source, and the show plays at set times
-between your music.
+An anchor and two guests talk through the day's stories in your station's own voices. The script is
+written ahead of time from facts your producer has checked against more than one source, and the parts
+air at set times, with the station's DJ picking a track between them.
 
-It is the show we run on our own station every weekday at noon: four parts of five to ten minutes,
-with music between them. This repository is the kit, made generic: your hosts, your shows, your sources.
+It's the show we run on our own station every weekday at noon: four parts of five to ten minutes. We
+built it in flight, on air, and it runs daily on our production station. This repository is the kit,
+made generic: your hosts, your shows, your sources.
 
-> **Status: early.** The method, the writer and the recorder are what make our own weekday show.
-> The air runner (`crosstalk air`) is new: it does through the station's API what our first kit did
-> as root on the station's own machine, and it has **not yet played a show on a live station**. Until it
-> has, treat `air run` as a test. Read [Before your first show](#before-your-first-show), and expect
-> rough edges. Issues and pull requests are welcome.
+Set it up once and it runs. With an agent producing each episode the day before and a cron line putting
+it on air, the daily work for a person is listening and giving notes. See [Running it every day](#running-it-every-day).
 
 ## Contents
 
@@ -23,8 +21,13 @@ with music between them. This repository is the kit, made generic: your hosts, y
 - [Put it on air](#put-it-on-air)
 - [After the show](#after-the-show)
 - [Before your first show](#before-your-first-show)
+- [Running it every day](#running-it-every-day)
+- [Security](#security)
 - [Undo](#undo)
 - [Agents](#agents)
+- [How it's tested](#how-its-tested)
+- [Contributing](#contributing)
+- [Credits](#credits)
 - [More](#more)
 
 ## How a show gets made
@@ -64,10 +67,10 @@ with that persona's engine and voice, so nothing is set up twice.
 
 | Job | What we use | How it does |
 |---|---|---|
-| The station and its DJ model | one small AI workstation (AMD Strix Halo, 128 GB unified memory) | the station's own load; the kit adds nothing here |
-| Writer | Qwen3.6-35B-A3B (a mixture-of-experts model, about 3B active), llama.cpp, on a desktop with a 16 GB NVIDIA card and 128 GB RAM | about five minutes for a 1,500-word part |
-| Voices | Chatterbox (voice cloning) on the same 16 GB card, shared with the live station | about real time: a 7-minute part records in 6 to 7 minutes |
-| Ears | Whisper large-v3 on the same machine | adds about a second per take |
+| The station and its DJ model | machine A: a small AI workstation (AMD Strix Halo, 128 GB unified memory) | the station's own load; the kit adds nothing here |
+| Writer | machine B: a desktop with a 16 GB NVIDIA card and 128 GB RAM, running Qwen3.6-35B-A3B (a mixture-of-experts model, about 3B active) on llama.cpp | about five minutes for a 1,500-word part |
+| Voices | machine B: Chatterbox (voice cloning) on the same 16 GB card, which also voices the live station | about real time: a 7-minute part records in 6 to 7 minutes |
+| Ears | machine B: Whisper large-v3 | adds about a second per take |
 | Second opinion | a large hosted model, reading the script and the facts | a few minutes per part |
 
 A smaller writer works: the format holds; you'll do more editing. Smaller voice engines (Kokoro, Piper)
@@ -276,12 +279,35 @@ episode, and say on air where to find it. It's the cheapest trust a news show ca
 - **Run the clock check.** The runner uses this machine's clock for part times and the station's clock
   to tell when a part has finished. `air check` warns when they're more than five seconds apart.
 
-### Earlier versions ran on the station host as root
+## Running it every day
 
-Our first air kit was a shell script that ran as root on the station's own machine and read Subwave's
-state files directly. It is not in this repository, and you don't need it: everything it did is done
-here through the station's API, with tokens that can only do what each step needs. If you have a copy
-from somewhere else, don't run it as root on a station you care about.
+Once it's set up, the show runs on a loop. This is ours:
+
+| When | Who | What |
+|---|---|---|
+| The afternoon before | the producing agent | lineup, research, plans, drafts, edit, fact check, second opinion, recording, upload |
+| Show morning | the producing agent | re-checks the facts that could move overnight; edits, records and uploads a part again if one did |
+| A few minutes before the show | cron | `air run --today episodes` |
+| After the show | the producing agent | `air cleanup`, `sources`, the sources page |
+| Whenever | a person | listens, and gives notes the agent works into the next show |
+
+The agent needs the writer model, the voices, a web search tool, and the prep token. It doesn't need to be
+awake at air time: cron and the air token handle that. [`AGENTS.md`](AGENTS.md) is what it reads.
+
+## Security
+
+Plainly: what can go wrong, what the kit does about it, and what's still on you.
+
+| Risk | What the kit does | What's left |
+|---|---|---|
+| **Something false goes on air** | every factual sentence carries a fact tag; the method asks for two independent sources, a second model's review and a person's ear | models invent, and a tired editor misses things. The edit and the listen are the real guard. Have a corrections routine ([PLAYBOOK](docs/PLAYBOOK.md#corrections)) |
+| **A part plays at the wrong time, or twice** | before every press: no STOP file, no override, the right show on air, inside the part's latest start, previous part finished, today's date. Every press is recorded first; a part is never pressed twice | a part the station has queued can't be taken back (only a mixer restart clears it), so a late part plays late. `latest_start` is your limit |
+| **A part plays on its own, outside the show** | upload refuses while the jingle ratio is above 0 | the kit can't see whether the mixer was restarted after you changed the ratio. Parts sit in the jingle library until `air cleanup`; run it after every show |
+| **A login leaks** | scoped operator tokens, in files only you can read (600); never printed or logged; no redirects followed; no login sent over plain http to another machine unless you allow it | anyone with your shell has your token files. The air token can still do what a board operator does (skip, fade, play any jingle). Revoke tokens in the web admin when a machine or an agent no longer needs them |
+| **The prep token is powerful** | used only for upload, cleanup and checks | it's an admin token: it can change settings through the API. Keep it on the producing machine only. If you'd rather an agent never holds it, run `air upload` yourself |
+| **An agent goes off script** | `AGENTS.md` says what needs a person's yes; the kit never changes station settings | that's policy, not enforcement. An agent with the prep token and a shell can call the API directly. Give agents the least they need |
+| **Your text leaves your network** | the kit sends scripts and facts only to the writer and review models you configure, and lines to your station's voices | a hosted writer or reviewer sees your scripts and facts. Use local models if that matters |
+| **Supply chain** | Python standard library, numpy and ffmpeg; nothing installed at run time; no listening ports | keep those up to date |
 
 ## Undo
 
@@ -298,6 +324,52 @@ from somewhere else, don't run it as root on a station you care about.
 Subwave is run by models, so this kit is written to be run by one too. [`AGENTS.md`](AGENTS.md) is the
 same manual from the producer's chair: the loop step by step, which commands are safe to run, which
 ones change the station, and what to ask the human first.
+
+## How it's tested
+
+- **On air.** We built this in flight, on our own station, and it runs our weekday show.
+- **Unit tests.** `python3 -m pytest tests/` runs the air runner against a fake Subwave station: each part
+  plays once and in order, a STOP file or the wrong show or an override stops it, a second run refuses, the
+  wrong date refuses, uploads refuse while rotation is on, and no token reaches the log.
+- **A clean install, followed literally.** Before each release, a tester (a person or an agent) installs
+  Subwave on a fresh virtual machine and follows this README word for word. Anywhere the instructions don't
+  work as written counts as a failure of the instructions, and is reported rather than worked around. The
+  results are in [`docs/TESTING.md`](docs/TESTING.md).
+
+## Contributing
+
+People and models are both welcome. The same rules apply to both.
+
+**Issues.** Say what you ran, what you expected and what happened, and paste the relevant lines from
+`air/air.log` or the command's output. The kit never writes a token there, but read it before you paste:
+remove hostnames or anything else you'd rather not publish. Problems with the docs are bugs too: if you
+had to guess, tell us where.
+
+**Pull requests.**
+
+- Keep them small and about one thing. Run `python3 -m pytest tests/` first.
+- No station-specific details in code, docs or examples: hostnames, addresses, paths, logins, listener data.
+- A change to the writer's prompt or the playbook should say what you heard on air that prompted it.
+- Anything that can reach listeners (the air runner, upload, cleanup) needs a test against the fake station
+  in `tests/`.
+
+**Agents.** If a model wrote the change, say which one in the pull request, and have a person read it before
+asking for review. Follow `AGENTS.md`: never include credentials, logs with listener data, or a station's
+details. A pull request from an agent gets the same review as anyone's.
+
+## Credits
+
+Made by a person and several models, credited for what each did.
+
+| Who | What |
+|---|---|
+| [b3p3k0](https://github.com/b3p3k0) (a person) | the idea, direction, editorial calls, and the final ear |
+| Claude (Anthropic) | code, docs, research, production of the daily show this came from |
+| GPT via Codex (OpenAI) | code review, and the second opinion on every episode |
+| Qwen3.6-35B-A3B (Alibaba Qwen) | the writer: every draft, including the one in `examples/` |
+| Whisper large-v3 (OpenAI) | the ears that score each recorded take |
+| Chatterbox (Resemble AI), Kokoro | the voices we record with and test with |
+| [Subwave](https://github.com/perminder-klair/subwave) and its contributors | the station this runs on |
 
 ## More
 
