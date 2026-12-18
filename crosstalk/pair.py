@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Trade a pairing code from Subwave's web admin for an operator token, saved straight to a file only you can read.
 
   python3 -m crosstalk pair prep     (the code's scope: admin)

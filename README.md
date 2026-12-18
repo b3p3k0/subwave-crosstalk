@@ -2,7 +2,7 @@
 
 We run a news round table on our [Subwave](https://github.com/perminder-klair/subwave) station every weekday at noon. An anchor and two guests talk through the day's stories in four parts of five to ten minutes each. The parts air at set times, and the station's DJ picks a track to play between them.
 
-We write the script ahead of time, working from facts the producer has checked against more than one source. We built the tools as we went, with the show on the air. We still use them daily on our production station.
+We write the script ahead of time, working from facts the producer has checked against more than one source and laid out so a person can check each one and look it up later. We built the tools as we went, with the show on the air. We still use them daily on our production station.
 
 This kit lets you do the same with your own shows and sources. It uses the voices you've already set up for your hosts in Subwave.
 
@@ -10,28 +10,40 @@ Once you've set it up, you can have an agent produce each episode the day before
 
 ## Contents
 
-[How a show gets made](#how-a-show-gets-made) · [What you need](#what-you-need) · [Setup](#setup)  
-[Make an episode](#make-an-episode) · [Put it on air](#put-it-on-air) · [After the show](#after-the-show)  
-[Before your first show](#before-your-first-show) · [Running it every day](#running-it-every-day) · [Security](#security) · [Undo](#undo)  
-[Agents](#agents) · [How it's tested](#how-its-tested) · [Contributing](#contributing) · [Credits](#credits) · [More](#more)
+- [How a show gets made](#how-a-show-gets-made)
+- [What you need](#what-you-need)
+- [Setup](#setup)
+- [Make an episode](#make-an-episode)
+- [Put it on air](#put-it-on-air)
+- [After the show](#after-the-show)
+- [Before your first show](#before-your-first-show)
+- [Running it every day](#running-it-every-day)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Agents](#agents)
+- [Testing](#testing)
+- [Contributing](#contributing)
+- [Credits](#credits)
+- [Further reading](#further-reading)
+- [License](#license)
 
 ## How a show gets made
 
-You or your producing agent do the editorial work. The kit handles steps 4, 7, 8 and 9. We use the method in [`docs/PLAYBOOK.md`](docs/PLAYBOOK.md).
+You or your producing agent do the editorial work. The kit handles steps 4, 7, 8 and 9. We use the method in [`docs/PLAYBOOK.md`](docs/PLAYBOOK.md), and each step below links to its output from our [example episode](examples/episode/).
 
-1. Pick the day's stories and decide which parts will have a debate and which will stick to reporting.
-2. Research the stories. Give each fact a number and write down its source. Get at least two independent sources for anything contested.
-3. Write a plan for each part in `plans/partN.json`. Say what you want the part to do and which side each guest will argue. Include the facts they'll draw on.
-4. Run `crosstalk write` to get a draft. The writer tags every factual sentence with the ID of the fact it used.
-5. Edit the draft for the ear and save it in `script/partN.txt`. Check each tagged sentence against the original fact.
-6. Give another model the script and the facts for a second opinion. Check the problems it flags before you change anything.
-7. Run `crosstalk render` to record each part in your hosts' voices. It masters the audio for air and gives you a report of any lines that came out wrong.
+1. Pick the day's stories and decide which parts will have a debate and which will stick to reporting. Our [topic pool](docs/TOPIC-POOL.md) keeps the mix varied.
+2. Research the stories. Give each fact an ID, its sources and its dates, as in the [example fact sheet](examples/episode/FACTS.md). Get at least two independent sources for anything contested.
+3. Write a plan for each part in `plans/partN.json`. Say what you want the part to do and which side each guest will argue, and include the facts they'll draw on. See the [example plan](examples/episode/plans/part1.json).
+4. Run `crosstalk write` to get a draft. The writer tags every factual sentence with the ID of the fact it used. Here's a [raw draft](examples/episode/writing/part1-s11.txt), mistakes and all.
+5. Edit the draft for the ear and save it in `script/partN.txt`. Check each tagged sentence against the original fact. Compare the [edited script](examples/episode/script/part1.txt) with the draft, and read [what the edit changed and why](examples/episode/EDIT-NOTES.md).
+6. Give another model the script and the facts for a second opinion. Check the problems it flags before you change anything. Here's a [real second opinion](examples/episode/review/second-opinion.md) on the example, with our verdict on each finding.
+7. Run `crosstalk render` to record each part in your hosts' voices. It masters the audio for air and gives you a [report](examples/episode/audio/part1/report.json) of any lines that came out wrong.
 8. Use `crosstalk air` to upload the parts to the station and play them at their scheduled times.
-9. Run `crosstalk sources` to get a transcript and the facts each part used for publication on your website.
+9. Run `crosstalk sources` to get a [transcript](examples/episode/site/transcript.txt) and the [facts each part used](examples/episode/site/facts-used.md), ready to publish on your website.
 
 ## What you need
 
-You'll need a Subwave station you administer. Give the anchor and each guest a persona with a voice you like. When the kit records a line, it asks the station to use that persona's engine and voice, so you only have to set them up once.
+You'll need a [Subwave](https://github.com/perminder-klair/subwave) station you administer. Give the anchor and each guest a persona with a voice you like. When the kit records a line, it asks the station to use that persona's engine and voice, so you only have to set them up once.
 
 You'll also need a show on the schedule for the segment. Ours runs for an hour with the show's own host set to silent. See [Station setup](#station-setup) for the show settings and the change you'll need to make to jingle rotation across the station.
 
@@ -51,16 +63,29 @@ Optionally, you can give the recorder "ears" by running a Whisper server with an
 | Ears | Whisper large-v3 on machine B | Adds about a second per take |
 | Second opinion | A large hosted model that reads the script and the facts | A few minutes per part |
 
-A smaller writer will still follow the format, though you'll have more editing to do. Smaller voice engines like Kokoro and Piper record much faster and sound less like people.
+Two machines are a luxury, and you don't need them. Everything can run on one host. In our install test, the station, its Kokoro voices and the kit ran together in a virtual machine with 4 CPU cores and 8 GB of memory, with only the writer and the ears elsewhere. Our writer model is a 22 GB file at 4-bit. It runs on the CPU and system memory when there's no graphics card, only more slowly, and our first specials were written on the station's own machine. A smaller writer model, or a hosted one, needs much less. The ears are optional.
+
+A smaller writer will still follow the format, though you'll have more editing to do. Smaller voice engines like Kokoro and Piper record much faster, but sound less like people.
 
 The recorder shares the voice engine with the live station. We try to record when the station's hosts aren't talking much. Otherwise the render takes longer.
 
 ## Setup
 
+Get the kit:
+
 ```bash
-git clone https://github.com/b3p3k0/subwave-crosstalk.git
-cd subwave-crosstalk
-sudo apt install python3-numpy ffmpeg     # Debian and Ubuntu; elsewhere, numpy and ffmpeg however your system packages them
+git clone https://github.com/b3p3k0/subwave-crosstalk.git && cd subwave-crosstalk
+```
+
+Install its two dependencies (this is for Debian and Ubuntu; elsewhere, install numpy and ffmpeg however your system packages them):
+
+```bash
+sudo apt install python3-numpy ffmpeg
+```
+
+Make your own config from the example:
+
+```bash
 cp crosstalk.example.toml crosstalk.toml
 ```
 
@@ -96,41 +121,55 @@ The admin user and password work for prep too. We prefer tokens because you can 
 
 Write a character note for each host. Describe the person and how they sound, including anything they'd never do. The writer gets the note word for word.
 
-We based `cast/hosts/TEMPLATE-anchor.md` on our own anchor. Each line came from something we heard on air, and there's a comment explaining what each part of the template does. For filled-in examples, see `cast/hosts/anchor.md`, `guest-bea.md` and `guest-wes.md`.
+We based the [anchor template](cast/hosts/TEMPLATE-anchor.md) on our own anchor. Each line came from something we heard on air, and there's a comment explaining what each part of the template does. For filled-in examples, see the [anchor](cast/hosts/anchor.md) and two guests, [Bea](cast/hosts/guest-bea.md) and [Wes](cast/hosts/guest-wes.md).
 
-The rules that apply to everybody go in `cast/house-rules.md`. Ours call for numbers in words, no repeated phrases and sentences under forty words.
+The rules that apply to everybody go in [`cast/house-rules.md`](cast/house-rules.md). Ours call for numbers in words, no repeated phrases and sentences under forty words.
 
 If you rotate guests from day to day, list everyone who might appear under `[cast.*]`. Name the day's two guests in each plan's `panel`.
 
 ### Station setup
 
-In Subwave's web admin, go to Imaging, automatic jingles and set the jingle ratio to 0 (off). Then go to Settings › Broadcast & mixer and press Restart mixer. The mixer only reads the ratio when it starts.
+Four changes in Subwave's web admin. Each comes with its reason, because none of them is obvious.
 
-This turns off automatic jingles for the whole station. Subwave stores uploaded parts as jingles, so if you leave rotation on, part three could play by itself at 9:40 in the morning. `air upload` refuses to upload while the ratio is above 0, but it can't tell whether you've restarted the mixer since you changed it.
+Turn off automatic jingles. Subwave stores uploaded parts as jingles, and automatic jingles would play them at random, so part three could air by itself at 9:40 in the morning. Go to Imaging, automatic jingles and set the jingle ratio to 0 (off). Then go to Settings › Broadcast & mixer and press Restart mixer, because the mixer only reads the ratio when it starts. This turns off automatic jingles for the whole station, not only for this show. `air upload` refuses to upload while the ratio is above 0, but it can't tell whether you've restarted the mixer since you changed it.
 
-Create the show the segment will air in and schedule it for the hour your parts play. Pick music that sits well under talk. Turn off banter and talk pauses in the show's settings, along with any requests or segments the show takes. That leaves your parts as the only talk in the hour.
+Create the show the segment will air in and schedule it for the hour your parts play. The runner checks that this show is on air before every part and stops if it isn't. Pick music that sits well under talk. Turn off banter and talk pauses in the show's settings, along with any requests or segments the show takes, so nobody else talks in the hour and your parts aren't talked over.
 
-Give the show a host persona of its own and set that persona to silent. We use a copy of the anchor just for this show because a persona's frequency applies to every show it hosts. The kit checks that the show and persona exist and leaves your settings alone.
+Give the show a host persona of its own and set that persona to silent. A persona's frequency applies to every show it hosts, so silencing your real anchor would silence them everywhere. We use a copy of the anchor just for this show. The kit checks that the show and persona exist and leaves your settings alone.
 
-If you have some long tracks, set a maximum track length for this show. We use seven minutes. A part plays at the next track boundary, so a twelve-minute track could push it twelve minutes late.
+If you have some long tracks, set a maximum track length for this show. A part plays at the next track boundary, so a twelve-minute track could push it twelve minutes late. We use seven minutes.
 
 ### Check
 
+Read the config and contact every service:
+
 ```bash
 python3 -m crosstalk check
-python3 -m crosstalk check --say "Good afternoon, and welcome to the table."   # renders the line in every voice
+```
+
+Hear one line in every host's voice (the files land in `check-voices/`):
+
+```bash
+python3 -m crosstalk check --say "Good afternoon, and welcome to the table."
+```
+
+Check the station side: the jingle ratio, the show and persona, and whether this machine's clock agrees with the station's:
+
+```bash
 python3 -m crosstalk air check
 ```
 
-`check` reads the config and contacts every service. `air check` checks the jingle ratio, looks up the show and persona, and compares this machine's clock with the station's. Fix every `FAIL` and `PROBLEM` before going on.
+Fix every `FAIL` and `PROBLEM` before going on.
 
 ## Make an episode
 
 `crosstalk new` makes a folder for each episode, named for its air date.
 
 ```bash
-python3 -m crosstalk new 2026-12-18                  # add --from-example to start from the example plan and script
+python3 -m crosstalk new 2026-12-18
 ```
+
+Add `--from-example` to start from the example plan and script.
 
 ```
 episodes/2026-12-18/
@@ -141,7 +180,7 @@ episodes/2026-12-18/
   air/                      upload records and the on-air log
 ```
 
-There's a worked plan in `examples/episode/`. See [`docs/REFERENCE.md`](docs/REFERENCE.md#plans) for the plan format.
+There's a [worked plan](examples/episode/plans/part1.json) in `examples/episode/`. See [`docs/REFERENCE.md`](docs/REFERENCE.md#plans) for the plan format.
 
 ```bash
 python3 -m crosstalk write episodes/2026-12-18/plans/part1.json episodes/2026-12-18/writing --seed 11
@@ -163,12 +202,19 @@ With ears on, the recorder prints `FLAG` beside any line that came out sounding 
 
 ## Put it on air
 
+Start with a dry run. It makes every check the real run will make, once, right away, and plays nothing:
+
 ```bash
-python3 -m crosstalk air upload episodes/2026-12-18      # prep token: sends the parts to the station
-python3 -m crosstalk air run episodes/2026-12-18 --dry-run   # walks the show without playing anything
+python3 -m crosstalk air run episodes/2026-12-18 --dry-run
 ```
 
-For the first dry run, see [Before your first show](#before-your-first-show).
+Then send the parts to the station. This uses the prep token:
+
+```bash
+python3 -m crosstalk air upload episodes/2026-12-18
+```
+
+Run the dry run again. This time it also checks that the parts arrived. For your first show, see [Before your first show](#before-your-first-show).
 
 One process runs the whole show. Start it from cron a few minutes before air on a machine with an accurate clock. Schedule cron in the machine's own time zone. The runner uses the station's time zone (`air.timezone`) to work out which episode folder `--today` should pick, even if the machine is in a different zone.
 
@@ -187,7 +233,7 @@ The runner refuses an episode uploaded for another date. When it's time for each
 
 The runner then asks the station to play the part at the next track boundary and watches until it has played. If anything goes wrong, the runner stops pressing buttons and the show's music carries on.
 
-To stop a show in progress, run
+To stop a show in progress:
 
 ```bash
 python3 -m crosstalk air stop episodes/2026-12-18
@@ -197,18 +243,25 @@ A part the station has already queued will still play. Subwave has no way to tak
 
 The runner records each press in the episode's `air/pressed.json` before it makes the press. If there's already anything in that file, the runner refuses to start, so restarting it can't play a part twice. You can't upload again while a run holds the episode.
 
+To see what was uploaded, whether the runner is going, and the end of its log:
+
 ```bash
-python3 -m crosstalk air status episodes/2026-12-18    # what was uploaded, whether the runner is going, the log
+python3 -m crosstalk air status episodes/2026-12-18
 ```
 
 ## After the show
 
+Remove the parts from the station. Until you do, they sit in its jingle library:
+
 ```bash
-python3 -m crosstalk air cleanup episodes/2026-12-18     # removes the parts from the station
-python3 -m crosstalk sources episodes/2026-12-18 site/2026-12-18 --title "Crosstalk, Friday 18 December"
+python3 -m crosstalk air cleanup episodes/2026-12-18
 ```
 
-Run `air cleanup` after every show. Until you do, the parts sit in the station's jingle library.
+Then make the transcript and the sources list:
+
+```bash
+python3 -m crosstalk sources episodes/2026-12-18 site/2026-12-18 --title "Crosstalk, Friday 18 December"
+```
 
 `sources` joins the recordings and writes a transcript with the fact tags stripped out. It also writes `facts-used.md`, which lists every fact that made it to air alongside its source line from the plan. We publish a sources page for every episode and tell listeners on air where to find it.
 
@@ -222,7 +275,7 @@ Run `air check` on the machine that will run the show. The runner uses that mach
 
 Subwave re-levels every upload to about -16 LUFS. Set `[master]` to match. The level you set there is the one you'll hear on your preview and archive copies.
 
-After uploading, try `air run --dry-run` during the show's hour on an earlier day. It runs every check the real run makes, once, right away, without playing anything. During that hour you can see the "right show on air" check pass. Outside the hour it'll tell you which show it found instead.
+Try `air run --dry-run` during the show's hour on an earlier day. It runs every check the real run makes, once, right away, without playing anything. During that hour you can see the "right show on air" check pass. Outside the hour it'll tell you which show it found instead.
 
 ## Running it every day
 
@@ -238,6 +291,21 @@ The agent needs access to the writer model and the station's voices, along with 
 
 ## Security
 
+### What we assume, and what we recommend
+
+The kit is a client. It opens no ports and runs no service; it talks to your station's API, your model servers and nothing else. We assume it runs on a machine you control, under an ordinary user account (it never needs root), and that the station's API is on the same machine or reached over a private network such as a VPN, or over https.
+
+We recommend:
+
+- one machine that produces the show and holds the prep token, with the cron job holding only the air token, on that machine or another;
+- a separate pair of tokens for each machine or agent, so you can revoke one without touching the rest;
+- local models if you'd rather your scripts and facts never leave your network;
+- a person listening to the show, at least some of the time.
+
+### What can still go wrong
+
+The kit can stop a part from playing twice or at the wrong time, keep its logins out of logs, and refuse the obvious mistakes. It can't stop a model from inventing a fact, an editor from missing it, or anyone with your shell from reading your token files. The table lists each risk, what the kit does about it, and what stays with you.
+
 | Risk | What the kit does | What's left to you |
 |---|---|---|
 | Something false goes on air | Every factual sentence carries a fact tag. The editorial method calls for two independent sources, a second model's review and a person's ear. | Models invent things and tired editors miss them. Edit the script, listen to the recording and have a [corrections routine](docs/PLAYBOOK.md#corrections). |
@@ -249,9 +317,36 @@ The agent needs access to the writer model and the station's voices, along with 
 | Your text leaves your network | The kit sends scripts and facts only to the writer and review models you configure. It sends lines to your station's voices. | A hosted writer or reviewer sees your scripts and facts. Use local models if that matters. |
 | Supply chain | The kit uses the Python standard library, numpy and ffmpeg. It installs nothing at run time and opens no listening ports. | Keep those dependencies up to date. |
 
-## Undo
+### Reporting a security problem
 
-To stop a running show, use `crosstalk air stop EPISODE`. To remove uploaded parts from the station, use `crosstalk air cleanup EPISODE`. The queue limits described in [Put it on air](#put-it-on-air) still apply.
+Please don't open a public issue. Use GitHub's private reporting: the repository's Security tab, then "Report a vulnerability". Tell us what you found, how to reproduce it, and what it would let someone do. We'll reply there. [`SECURITY.md`](SECURITY.md) has the details.
+
+## Troubleshooting
+
+Most of these we hit ourselves.
+
+| What you see | Why | What to do |
+|---|---|---|
+| `air upload` refuses: "jingle ratio is 30, not 0" | Automatic jingles are on, and they would play your parts at random | Set the ratio to 0 and press Restart mixer ([Station setup](#station-setup)) |
+| The run stops: "the show on air is 's_other', not 's_crosstalk'" | Your show isn't on the schedule at that hour, or `show_id` is wrong | Schedule the show; `air ids` lists the right id |
+| The run stops: "a schedule override is on" | Someone took over the station by hand | Expected. Nothing else plays; to try again, make a new episode folder |
+| The run stops: "its latest start has passed" | A long track ran past the part's latest start | Cap the show's track length, or allow more slack in `latest_start` |
+| The log says a part was pressed but never heard on air | The station queued it but didn't play it in time | Run `air cleanup` now, then look at the station. Only a mixer restart clears its queue |
+| "parts of this episode were already pressed" | A run never presses a part twice, even after a restart | Finish by hand, or make a new episode folder |
+| "this episode is for 2026-12-17" | The folder's air date isn't today in the station's time zone | Check `air.timezone`; use `air run --today` from cron |
+| "refusing to send a login over plain http" | The API is on another machine and the link isn't https | Use https, or set `station.allow_plain_http = true` if the link is private |
+| "is readable by others: chmod 600 it first" | A token file has loose permissions | `chmod 600` the file |
+| `pair` says the code is wrong or burned | The six-digit code was mistyped, expired after five minutes, or was already used | Make a new code in the web admin |
+| Many `FLAG` lines in a render | Usually names the ears don't know; sometimes a word the voice can't say | Listen to each one, and add a [respelling](docs/REFERENCE.md#respelling) for real misreads |
+| Every take of a line is identical | Your voice engine is deterministic (Kokoro is), so retakes can't help | Expected. The recorder stops retaking; fix the line with a respelling |
+| `write` times out or returns nothing | The model server is busy, still loading, or spent its budget thinking | Turn thinking off (`chat_template_kwargs`), raise `writer.timeout`, and try again |
+| The draft invents details or misses fact IDs | Too many facts, or a vague brief | Give it fewer facts and a concrete brief, and draft again rather than asking it to revise |
+| The hosts read stage directions aloud | A note in a character sheet or brief reads like a line | Take it out; anything in a prompt can be said on air |
+| `air check`: "clock is 30 s off the station's" | One machine's clock is wrong | Fix NTP on whichever machine drifted |
+
+### Undo
+
+To stop a running show, use `crosstalk air stop EPISODE`. To remove uploaded parts from the station, use `crosstalk air cleanup EPISODE`. A part the station has already queued still plays.
 
 Delete the cron line to stop future runs. In the web admin, revoke the tokens and change back any show and persona settings you made during setup.
 
@@ -259,7 +354,7 @@ Delete the cron line to stop future runs. In the web admin, revoke the tokens an
 
 Models run Subwave, and we wrote the kit so a model could produce the show too. [`AGENTS.md`](AGENTS.md) walks the producer through an episode and spells out which commands it can run on its own, which ones change the station and when it needs to ask a person first.
 
-## How it's tested
+## Testing
 
 We use the kit on air for our own weekday show.
 
@@ -301,14 +396,18 @@ If a model wrote the change, name it in the pull request and have a person read 
 | Chatterbox (Resemble AI), Kokoro | The voices we record and test with |
 | [Subwave](https://github.com/perminder-klair/subwave) and its contributors | The station this runs on |
 
-## More
+## Further reading
 
-[`docs/PLAYBOOK.md`](docs/PLAYBOOK.md) covers how we check a story against two sources, give each side a fair hearing and write for the ear. It also covers the second opinion and how we handle corrections.
+This README is the quick guide to getting set up and on air. For the detail behind it:
 
-[`docs/REFERENCE.md`](docs/REFERENCE.md) has the plan and script formats and every config key. It explains how the recorder scores takes and masters the audio, how the air runner makes its decisions and what we learned the hard way.
-
-[`docs/TOPIC-POOL.md`](docs/TOPIC-POOL.md) is a template for keeping a daily show varied.
+- [`docs/PLAYBOOK.md`](docs/PLAYBOOK.md) covers how we check a story against two sources, give each side a fair hearing and write for the ear, plus the second opinion and how we handle corrections.
+- [`docs/REFERENCE.md`](docs/REFERENCE.md) has the plan and script formats and every config key, and explains how the recorder scores takes and masters the audio, how the air runner makes its decisions and what we learned the hard way.
+- [`docs/TESTING.md`](docs/TESTING.md) has the test results.
+- [`docs/TOPIC-POOL.md`](docs/TOPIC-POOL.md) is a template for keeping a daily show varied.
+- [`AGENTS.md`](AGENTS.md) is this guide from a producing agent's chair.
+- [`SECURITY.md`](SECURITY.md) says how to report a security problem.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE).
+

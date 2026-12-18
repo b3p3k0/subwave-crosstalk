@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Turn one sentence into audio in a host's voice.
 
 Backends (config [voice] backend):

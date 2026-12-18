@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Record a script in the hosts' voices, one sentence at a time, and master it for air.
 
   python3 -m crosstalk render SCRIPT.txt OUTDIR [--takes N] [--good 0.92]

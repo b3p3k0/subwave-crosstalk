@@ -1,18 +1,18 @@
-# Example episode, part 1. Flow edit of writing/part1-s11.txt; what changed and why is in EDIT-NOTES.md.
+# Example episode, part 1. Flow edit of writing/part1-s11.txt (EDIT-NOTES.md), then the kept second-opinion findings (review/second-opinion.md).
 
-HARRIET: Good afternoon. I'm Harriet Vale, and this is Crosstalk. One story at the table today: should we stop changing our clocks twice a year, and if we do, which time do we keep? With me are Bea Okonjo and Wes Tran.
+HARRIET: Good afternoon. I'm Harriet Vale, and this is Crosstalk. One story at the table today: should we stop changing our clocks twice a year, and if we do, which time do we keep? With me are Bea Okonjo, a retired science teacher, and Wes Tran, who runs a hardware store and sits on his town's planning board.
 
-HARRIET: First, what we do now. Since two thousand seven, the clocks go forward on the second Sunday in March and back on the first Sunday in November [D-1]. Hawaii and most of Arizona don't change at all [D-2]. Congress has tried to end the switch. In twenty twenty-two the Senate passed a bill to make daylight saving time permanent, but the House never voted on it [D-3]. Wes, you'd keep the evening light.
+HARRIET: First, what we do now. Standard time is the clock we keep in winter. Daylight saving time moves it an hour later, so evenings get more light and mornings get less. Since two thousand seven, the clocks go forward on the second Sunday in March and back on the first Sunday in November [D-1]. Hawaii and most of Arizona don't change at all [D-2]. Congress has tried to end the switch [D-3]. In twenty twenty-two the Senate passed a bill to make daylight saving time permanent, but the House never voted on it [D-3]. Wes, you'd keep the evening light.
 
-WES: I would. That extra hour after work is when people get to the store, the ball field, the restaurant. It's when a kid walks home from practice and can still see the curb. Most folks I talk to don't want less of it. They want to stop losing sleep over the switch.
+WES: I would, and so would the Senate. In twenty twenty-two it passed permanent daylight time without a single senator objecting [D-3]. That extra hour after work is when people get to the store, the ball field, the restaurant. It's when a kid walks home from practice and can still see the curb. Most folks I talk to don't want less of it. They want to stop losing sleep over the switch.
 
 BEA: And I'd keep standard time, because the evening isn't where the damage is. The American Academy of Sleep Medicine says permanent standard time fits the body's clock better [D-5]. Put daylight time on the clock in January and the sun comes up late. That's kids waiting for the school bus in the dark.
 
 WES: Kids wait in the dark some mornings now, Bea. Nobody's promising a sunrise at the bus stop either way.
 
-BEA: No, but we've tried your way before, and we know how it went. In nineteen seventy-four, during the energy crisis, the country ran on daylight time all winter [D-4]. People hated the dark mornings, and Congress ended it that October [D-4].
+BEA: No, but we've tried your way before, and we know how it went. In nineteen seventy-four, during the energy crisis, the country ran on daylight time through the rest of that winter [D-4]. The dark mornings were unpopular, and Congress ended it that October [D-4].
 
-WES: That was one winter, fifty years ago, rushed through in a crisis. People hate any change for a few months. Give them a year and they'd hate going back.
+WES: That was one winter, more than fifty years ago, rushed through in a crisis. People hate any change for a few months. Give them a year and they'd hate going back.
 
 HARRIET: Europe has been at this too. The European Parliament voted in twenty nineteen to end the clock change [D-6]. Bea, why hasn't that happened?
 
@@ -20,4 +20,4 @@ BEA: Because the countries haven't agreed on how [D-6]. And I'd bet it's my poin
 
 WES: And the fight's worth having, because the switch itself is the one thing nobody defends. Pick one, Harriet. I'll take the light when people are awake to use it.
 
-HARRIET: Bea for the mornings, Wes for the evenings, and the clocks go back in November either way. Music next.
+HARRIET: Bea for the mornings, Wes for the evenings. For now, the clocks still go back every November [D-1]. Music next.

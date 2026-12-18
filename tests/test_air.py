@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """The air runner against a fake Subwave station: the rules that keep a show from playing twice or off its schedule."""
 import datetime as dt
 import json

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Load crosstalk.toml and the Subwave admin login."""
 import base64
 import os

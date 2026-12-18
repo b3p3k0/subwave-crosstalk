@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """After air: a transcript, a joined recording, and the list of facts each part actually used.
 
   python3 -m crosstalk sources EPISODE_DIR OUTDIR [--title "Show, Friday 18 December"]

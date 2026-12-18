@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Put an episode on air through the station's API: no root, no access to the station's files.
 
   python3 -m crosstalk air check
@@ -366,7 +367,7 @@ def cmd_dry_run(cfg, a):
     issues, notes = [], []
     m = manifest(d) if d.exists() else None
     if not m:
-        issues.append("nothing uploaded for this episode")
+        notes.append("nothing uploaded yet: run `air upload` next, then this dry run again to check the parts")
     else:
         today = dt.datetime.now(tz).date().isoformat()
         if m["air_date"] != today:

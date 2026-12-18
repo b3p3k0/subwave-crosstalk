@@ -21,3 +21,10 @@ sample: good bones, and every kind of fault the edit step exists to catch.
 Every fact tag in the edit was checked against its line in the plan. Then the script and the facts go to a
 second model with one question: what here is wrong, unsupported or unfair? Its answers are leads to check,
 not corrections to apply (see `docs/PLAYBOOK.md`).
+
+## After the second opinion
+
+The edit then went to a second model. Eight of its twelve findings were kept and four rejected; the verdicts and
+the review itself are in `review/second-opinion.md`. The script in `script/part1.txt` includes those fixes, and the
+recording report (`audio/part1/report.json`) and the sources output (`site/`) were made from it, with Kokoro voices.
+

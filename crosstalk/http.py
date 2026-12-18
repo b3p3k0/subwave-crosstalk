@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """HTTP for the kit: never follows redirects (a redirect could carry a login to another host), and never puts
 a credential or a raw response body into an error message."""
 import json

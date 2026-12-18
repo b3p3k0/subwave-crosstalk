@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Make an episode folder.
 
   python3 -m crosstalk new 2026-12-21 [--root episodes] [--from-example]

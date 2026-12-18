@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Read the config and reach every service it names. Changes nothing.
 
   python3 -m crosstalk check [--config PATH] [--say "A short test line."]

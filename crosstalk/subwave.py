@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """A small client for the Subwave controller API."""
 from urllib.parse import quote
 

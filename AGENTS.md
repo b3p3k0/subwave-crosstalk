@@ -61,9 +61,9 @@ Start about a day before air. Any earlier and the news has too much time to chan
 
 1. Pick stories from the beats in `docs/TOPIC-POOL.md`. Don't lead with the same beat two days running. In `episodes/DATE/PLAN.md`, write down the lineup, what each part should do and how long it should run.
 
-2. Search widely. For world and national news, include outlets outside your country. Give each fact a line of its own with an ID, the outlet, the publication date and the date the event happened. Mark anything that might change before air.
+2. Search widely. For world and national news, include outlets outside your country. Give each fact a line of its own with an ID, the outlet, the publication date and the date the event happened. Mark anything that might change before air. `examples/episode/FACTS.md` shows the shape.
 
-3. Make a `plans/partN.json` for each part using the format in `docs/REFERENCE.md#plans`. Keep each part to about a dozen facts at most. If there's a debate, give each guest the strongest case you can make for their side.
+3. Make a `plans/partN.json` for each part using the format in `docs/REFERENCE.md#plans` (example: `examples/episode/plans/part1.json`). Keep each part to about a dozen facts at most. If there's a debate, give each guest the strongest case you can make for their side.
 
 4. Count the independent sources for every fact you've used and fix the plans where the sourcing falls short.
 
@@ -73,11 +73,11 @@ Start about a day before air. Any earlier and the news has too much time to chan
 
 7. Check each tagged passage against the fact its tag points to. Compare quotes word for word and make sure the time words will be right on the air date.
 
-8. Use the prompt in `docs/PLAYBOOK.md` to get a second opinion from a different model. Send it only the facts and the script. Write your verdict on each finding in `episodes/DATE/review/`.
+8. Use the prompt in `docs/PLAYBOOK.md` to get a second opinion from a different model. Send it only the facts and the script. Write your verdict on each finding in `episodes/DATE/review/`, as in `examples/episode/review/second-opinion.md`.
 
 9. Record each part with `python3 -m crosstalk render episodes/DATE/script/partN.txt episodes/DATE/audio/partN`. Listen for what tripped each `FLAG`. Sometimes the ears just don't know a name. That's fine. If the voice actually misread it, respell it and render again. Before the first show, ask your operator to listen to at least one part.
 
-10. Once your operator gives the go-ahead, run `air upload episodes/DATE`, then `air run --dry-run episodes/DATE`. The dry run checks once and returns. Cron runs the show with `air run --today episodes`. On the morning of the show, re-check the facts you marked as likely to change. If one changed or you found an error, fix the script and render again. Ask before uploading the replacement parts. The upload replaces the old parts, and the kit refuses it while a run holds the episode.
+10. Run `air run --dry-run episodes/DATE` first; it checks once and returns, and plays nothing. Once your operator gives the go-ahead, run `air upload episodes/DATE`, then the dry run again to confirm the parts arrived. Cron runs the show with `air run --today episodes`. On the morning of the show, re-check the facts you marked as likely to change. If one changed or you found an error, fix the script and render again. Ask before uploading the replacement parts. The upload replaces the old parts, and the kit refuses it while a run holds the episode.
 
 11. After the show, read `air/air.log`. Did every part go `ON AIR` and say `finished`? Run `air cleanup` after every show so nothing stays in the jingle library. Then run `sources` and publish the transcript and the sources page, marking any single-source fact.
 
@@ -87,6 +87,8 @@ If the runner logs `STOPPED`, it won't press play again or start another run for
 
 If you discover a factual error after air, tell your operator and draft a correction for the next show and the episode's page. See `docs/PLAYBOOK.md#corrections`.
 
+For specific error messages, the README's Troubleshooting table gives the cause and the fix for each one we've met.
+
 If a voice sounds wrong on every line, stop rendering and tell your operator. The voice engine may have changed or fallen back.
 
 If the writer keeps making things up, give it fewer facts and make the brief more concrete. Start a fresh draft. When we ask it to revise its own draft, it copies it.
@@ -95,7 +97,7 @@ If you're unsure whether something is safe to air, hold it and ask your operator
 
 ## What the kit can't stop
 
-Read the Security table in the README. The prep token has admin privileges. The kit uses it only for uploads, cleanup and checks, but with that token and a shell you could change station settings through the API. Leave those changes to your operator.
+Read "Security" in the README, including what it assumes about the machine and network. The prep token has admin privileges. The kit uses it only for uploads, cleanup and checks, but with that token and a shell you could change station settings through the API. Leave those changes to your operator.
 
 The kit has no way to check whether you got permission to upload. You're also responsible for setting a realistic `latest_start` for each part.
 
@@ -109,4 +111,4 @@ Follow "Contributing" in the README if you change the kit itself. Keep pull requ
 
 The code lives in `crosstalk/`. You can read the writer's prompt in plain English in `write.py`. The character notes and house rules are in `cast/`.
 
-In `examples/episode/` you can follow a plan through the raw draft and the edit, with notes on every change. `docs/PLAYBOOK.md` covers how we edit the show. For file formats, config keys and the checks the air runner makes, see `docs/REFERENCE.md`.
+In `examples/episode/` you can follow one part from the fact sheet and the plan, through the raw draft, the edit and the second opinion, to the recording report and the published sources, with notes on every change. `docs/PLAYBOOK.md` covers how we edit the show. For file formats, config keys and the checks the air runner makes, see `docs/REFERENCE.md`.

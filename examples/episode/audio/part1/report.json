@@ -1,0 +1,774 @@
+{
+ "summary": {
+  "script": "part1.txt",
+  "sentences": 40,
+  "flags": 3,
+  "scored": true,
+  "duration_s": 158.9,
+  "I_LUFS": -16.2,
+  "peak_dBFS": -4.9,
+  "LRA": 2.5
+ },
+ "sentences": [
+  {
+   "n": 1,
+   "para": 1,
+   "who": "HARRIET",
+   "text": "Good afternoon. I'm Harriet Vale, and this is Crosstalk.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "6cd4d286e3ea-0.wav",
+     "heard": "Good afternoon, I'm Harriet Vale and this is Crosstalk.",
+     "sim": 1.0,
+     "secs": 2.79,
+     "cps": 20.07,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "para": 1,
+   "who": "HARRIET",
+   "text": "One story at the table today: should we stop changing our clocks twice a year, and if we do, which time do we keep?",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "4765ce095651-0.wav",
+     "heard": "One story at the table today. Should we stop changing our clocks twice a year, and if we do, which time do we keep?",
+     "sim": 1.0,
+     "secs": 6.16,
+     "cps": 18.67,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "para": 1,
+   "who": "HARRIET",
+   "text": "With me are Bea Okonjo, a retired science teacher, and Wes Tran, who runs a hardware store and sits on his town's planning board.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "57bcd7af0740-0.wav",
+     "heard": "With me are B. Okonjo, a retired science teacher and Wes Tran, who runs a hardware store and sits on his town's planning board.",
+     "sim": 0.955,
+     "secs": 7.23,
+     "cps": 17.84,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 4,
+   "para": 2,
+   "who": "HARRIET",
+   "text": "First, what we do now.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "f6335d2c98aa-0.wav",
+     "heard": "First, what we do now.",
+     "sim": 1.0,
+     "secs": 1.33,
+     "cps": 16.54,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 5,
+   "para": 2,
+   "who": "HARRIET",
+   "text": "Standard time is the clock we keep in winter.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "a9358c211e4e-0.wav",
+     "heard": "Standard time is the clock we keep in winter.",
+     "sim": 1.0,
+     "secs": 2.47,
+     "cps": 18.22,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 6,
+   "para": 2,
+   "who": "HARRIET",
+   "text": "Daylight saving time moves it an hour later, so evenings get more light and mornings get less.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "03044e04f302-0.wav",
+     "heard": "Daylight saving time moves it an hour later, so evenings get more light and mornings get less.",
+     "sim": 1.0,
+     "secs": 5.1,
+     "cps": 18.43,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 7,
+   "para": 2,
+   "who": "HARRIET",
+   "text": "Since two thousand seven, the clocks go forward on the second Sunday in March and back on the first Sunday in November.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "6c52b947c090-0.wav",
+     "heard": "Since 2007, the clocks go forward on the second Sunday in March and back on the first Sunday in November.",
+     "sim": 1.0,
+     "secs": 6.09,
+     "cps": 19.54,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 8,
+   "para": 2,
+   "who": "HARRIET",
+   "text": "Hawaii and most of Arizona don't change at all.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "3701a4feac11-0.wav",
+     "heard": "Hawaii and most of Arizona don't change at all.",
+     "sim": 1.0,
+     "secs": 2.66,
+     "cps": 17.67,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 9,
+   "para": 2,
+   "who": "HARRIET",
+   "text": "Congress has tried to end the switch.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "5dab35c6ad96-0.wav",
+     "heard": "Congress has tried to end the switch.",
+     "sim": 1.0,
+     "secs": 1.86,
+     "cps": 19.89,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 10,
+   "para": 2,
+   "who": "HARRIET",
+   "text": "In twenty twenty-two the Senate passed a bill to make daylight saving time permanent, but the House never voted on it.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "d74d87f9d713-0.wav",
+     "heard": "In 2022, the Senate passed a bill to make daylight saving time permanent, but the House never voted on it.",
+     "sim": 1.0,
+     "secs": 6.39,
+     "cps": 18.47,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 11,
+   "para": 2,
+   "who": "HARRIET",
+   "text": "Wes, you'd keep the evening light.",
+   "chosen": 0,
+   "flag": true,
+   "takes": [
+    {
+     "take": 0,
+     "file": "23ec612a9502-0.wav",
+     "heard": "Where's you'd keep the evening light?",
+     "sim": 0.833,
+     "secs": 1.76,
+     "cps": 19.32,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 12,
+   "para": 3,
+   "who": "WES",
+   "text": "I would, and so would the Senate.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "732dc7570f92-0.wav",
+     "heard": "I would, and so would the Senate.",
+     "sim": 1.0,
+     "secs": 1.7,
+     "cps": 19.41,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 13,
+   "para": 3,
+   "who": "WES",
+   "text": "In twenty twenty-two it passed permanent daylight time without a single senator objecting.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "b04606e83bd1-0.wav",
+     "heard": "In 2022, it passed permanent daylight time without a single senator objecting.",
+     "sim": 1.0,
+     "secs": 5.69,
+     "cps": 15.82,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 14,
+   "para": 3,
+   "who": "WES",
+   "text": "That extra hour after work is when people get to the store, the ball field, the restaurant.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "919c00909c06-0.wav",
+     "heard": "That extra hour after work is when people get to the store, the ball field, the restaurant.",
+     "sim": 1.0,
+     "secs": 5.48,
+     "cps": 16.61,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 15,
+   "para": 3,
+   "who": "WES",
+   "text": "It's when a kid walks home from practice and can still see the curb.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "35bafd75396f-0.wav",
+     "heard": "It's when a kid walks home from practice and can still see the curb.",
+     "sim": 1.0,
+     "secs": 3.73,
+     "cps": 18.23,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 16,
+   "para": 3,
+   "who": "WES",
+   "text": "Most folks I talk to don't want less of it.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "1ad6d3b836c1-0.wav",
+     "heard": "Most folks I talk to don't want less of it.",
+     "sim": 1.0,
+     "secs": 2.27,
+     "cps": 18.94,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 17,
+   "para": 3,
+   "who": "WES",
+   "text": "They want to stop losing sleep over the switch.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "a24b3f795b10-0.wav",
+     "heard": "They want to stop losing sleep over the switch.",
+     "sim": 1.0,
+     "secs": 2.45,
+     "cps": 19.18,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 18,
+   "para": 4,
+   "who": "BEA",
+   "text": "And I'd keep standard time, because the evening isn't where the damage is.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "da75a0b7db0c-0.wav",
+     "heard": "And I'd keep standard time, because the evening isn't where the damage is.",
+     "sim": 1.0,
+     "secs": 3.92,
+     "cps": 18.88,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 19,
+   "para": 4,
+   "who": "BEA",
+   "text": "The American Academy of Sleep Medicine says permanent standard time fits the body's clock better.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "a6cce83a81e5-0.wav",
+     "heard": "The American Academy of Sleep Medicine says permanent standard time fits the body's clock better.",
+     "sim": 1.0,
+     "secs": 5.79,
+     "cps": 16.75,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 20,
+   "para": 4,
+   "who": "BEA",
+   "text": "Put daylight time on the clock in January and the sun comes up late.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "2a3acc8d5dbc-0.wav",
+     "heard": "Put daylight time on the clock in January, and the sun comes up late.",
+     "sim": 1.0,
+     "secs": 3.85,
+     "cps": 17.66,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 21,
+   "para": 4,
+   "who": "BEA",
+   "text": "That's kids waiting for the school bus in the dark.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "6392667b70b7-0.wav",
+     "heard": "That's kids waiting for the school bus in the dark.",
+     "sim": 1.0,
+     "secs": 2.54,
+     "cps": 20.08,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 22,
+   "para": 5,
+   "who": "WES",
+   "text": "Kids wait in the dark some mornings now, Bea.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "681a0ba32289-0.wav",
+     "heard": "Kids wait in the dark some mornings now, B.",
+     "sim": 0.889,
+     "secs": 2.61,
+     "cps": 17.24,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 23,
+   "para": 5,
+   "who": "WES",
+   "text": "Nobody's promising a sunrise at the bus stop either way.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "ff6181b864cc-0.wav",
+     "heard": "Nobody's promising a sunrise at the bus stop either way.",
+     "sim": 1.0,
+     "secs": 3.66,
+     "cps": 15.3,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 24,
+   "para": 6,
+   "who": "BEA",
+   "text": "No, but we've tried your way before, and we know how it went.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "9a397149332b-0.wav",
+     "heard": "No, but we've tried your way before, and we know how it went.",
+     "sim": 1.0,
+     "secs": 3.18,
+     "cps": 19.18,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 25,
+   "para": 6,
+   "who": "BEA",
+   "text": "In nineteen seventy-four, during the energy crisis, the country ran on daylight time through the rest of that winter.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "06f8427eb415-0.wav",
+     "heard": "In 1974, during the energy crisis, the country ran on daylight time through the rest of that winter.",
+     "sim": 1.0,
+     "secs": 6.58,
+     "cps": 17.78,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 26,
+   "para": 6,
+   "who": "BEA",
+   "text": "The dark mornings were unpopular, and Congress ended it that October.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "9727b36b6ced-0.wav",
+     "heard": "The dark mornings were unpopular, and Congress ended it that October.",
+     "sim": 1.0,
+     "secs": 3.91,
+     "cps": 17.65,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 27,
+   "para": 7,
+   "who": "WES",
+   "text": "That was one winter, more than fifty years ago, rushed through in a crisis.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "30f7a9b82516-0.wav",
+     "heard": "That was one winter, more than 50 years ago, rushed through in a crisis.",
+     "sim": 1.0,
+     "secs": 4.57,
+     "cps": 16.41,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 28,
+   "para": 7,
+   "who": "WES",
+   "text": "People hate any change for a few months.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "a69884f56f2b-0.wav",
+     "heard": "People hate any change for a few months.",
+     "sim": 1.0,
+     "secs": 2.29,
+     "cps": 17.47,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 29,
+   "para": 7,
+   "who": "WES",
+   "text": "Give them a year and they'd hate going back.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "c44c196a4fe6-0.wav",
+     "heard": "Give them a year, and they'd hate going back.",
+     "sim": 1.0,
+     "secs": 2.54,
+     "cps": 17.32,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 30,
+   "para": 8,
+   "who": "HARRIET",
+   "text": "Europe has been at this too.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "8ac4f9fd1505-0.wav",
+     "heard": "Europe has been at this too.",
+     "sim": 1.0,
+     "secs": 1.57,
+     "cps": 17.83,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 31,
+   "para": 8,
+   "who": "HARRIET",
+   "text": "The European Parliament voted in twenty nineteen to end the clock change.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "5b8a0371bd35-0.wav",
+     "heard": "The European Parliament voted in 2019 to end the clock change.",
+     "sim": 1.0,
+     "secs": 3.97,
+     "cps": 18.39,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 32,
+   "para": 8,
+   "who": "HARRIET",
+   "text": "Bea, why hasn't that happened?",
+   "chosen": 0,
+   "flag": true,
+   "takes": [
+    {
+     "take": 0,
+     "file": "32d3830741f5-0.wav",
+     "heard": "B. Why hasn't that happened?",
+     "sim": 0.8,
+     "secs": 1.66,
+     "cps": 18.07,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 33,
+   "para": 9,
+   "who": "BEA",
+   "text": "Because the countries haven't agreed on how.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "29172294f355-0.wav",
+     "heard": "because the countries haven't agreed on how.",
+     "sim": 1.0,
+     "secs": 2.13,
+     "cps": 20.66,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 34,
+   "para": 9,
+   "who": "BEA",
+   "text": "And I'd bet it's my point again: everyone loves the idea of stopping.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "724a0020e272-0.wav",
+     "heard": "And I'd bet it's my point again. Everyone loves the idea of stopping.",
+     "sim": 1.0,
+     "secs": 3.9,
+     "cps": 17.69,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 35,
+   "para": 9,
+   "who": "BEA",
+   "text": "The fight is over which time you keep.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "c17f0e17a83a-0.wav",
+     "heard": "The fight is over which time you keep.",
+     "sim": 1.0,
+     "secs": 1.78,
+     "cps": 21.35,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 36,
+   "para": 10,
+   "who": "WES",
+   "text": "And the fight's worth having, because the switch itself is the one thing nobody defends.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "6b2079679cea-0.wav",
+     "heard": "And the fight's worth having, because the switch itself is the one thing nobody defends.",
+     "sim": 1.0,
+     "secs": 5.37,
+     "cps": 16.39,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 37,
+   "para": 10,
+   "who": "WES",
+   "text": "Pick one, Harriet.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "03e84f7330c9-0.wav",
+     "heard": "Pick one Harriet.",
+     "sim": 1.0,
+     "secs": 1.08,
+     "cps": 16.67,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 38,
+   "para": 10,
+   "who": "WES",
+   "text": "I'll take the light when people are awake to use it.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "80b425011c44-0.wav",
+     "heard": "I'll take the light when people are awake to use it.",
+     "sim": 1.0,
+     "secs": 2.74,
+     "cps": 18.98,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 39,
+   "para": 11,
+   "who": "HARRIET",
+   "text": "Bea for the mornings, Wes for the evenings.",
+   "chosen": 0,
+   "flag": true,
+   "takes": [
+    {
+     "take": 0,
+     "file": "0cccdb78ef54-0.wav",
+     "heard": "B for the mornings, W for the evenings.",
+     "sim": 0.75,
+     "secs": 2.13,
+     "cps": 20.19,
+     "silent": false
+    }
+   ]
+  },
+  {
+   "n": 40,
+   "para": 11,
+   "who": "HARRIET",
+   "text": "For now, the clocks still go back every November. Music next.",
+   "chosen": 0,
+   "flag": false,
+   "takes": [
+    {
+     "take": 0,
+     "file": "465d29bda1fe-0.wav",
+     "heard": "For now, the clocks still go back every November. Music next.",
+     "sim": 1.0,
+     "secs": 3.54,
+     "cps": 17.23,
+     "silent": false
+    }
+   ]
+  }
+ ]
+}

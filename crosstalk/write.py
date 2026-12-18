@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Draft one part of the show as a multi-voice script, in one model call.
 
   python3 -m crosstalk write PLAN.json OUTDIR [--seed N] [--temperature T]
