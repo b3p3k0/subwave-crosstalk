@@ -1,5 +1,4 @@
 """A small client for the Subwave admin API (HTTP basic auth)."""
-import base64
 import json
 import urllib.error
 import urllib.request
@@ -8,11 +7,11 @@ from . import config
 
 
 class Subwave:
-    def __init__(self, cfg):
+    def __init__(self, cfg, token_kind="prep"):
         self.api = cfg["station"]["api"].rstrip("/")
-        user, pw = config.admin_login(cfg)
-        self._auth = "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
+        self._auth = config.auth_header(cfg, token_kind)
         self._personas = None
+        self._settings = None
 
     def request(self, method, path, body=None, timeout=120, raw=False):
         data = None
@@ -35,12 +34,27 @@ class Subwave:
     def health(self):
         return self.request("GET", "/health")
 
+    def settings(self):
+        # Station settings carry the personas and the TTS defaults. Held in memory only.
+        if self._settings is None:
+            res = self.request("GET", "/settings")
+            self._settings = res.get("values", res)
+        return self._settings
+
     def personas(self):
         if self._personas is None:
-            res = self.request("GET", "/personas")
-            items = res.get("personas", res) if isinstance(res, dict) else res
-            self._personas = {p["id"]: p for p in items}
+            self._personas = {p["id"]: p for p in self.settings().get("personas", [])}
         return self._personas
+
+    def persona_voice(self, pid):
+        """(engine, voice, gain_db) a persona speaks with on air; 'inherit' resolves to the station default."""
+        tts = self.persona(pid).get("tts") or {}
+        engine = tts.get("engine") or "inherit"
+        if engine == "inherit":
+            engine = (self.settings().get("tts") or {}).get("defaultEngine") or ""
+        if not engine:
+            raise RuntimeError(f"persona {pid}: no TTS engine set and no station default")
+        return engine, tts.get("voice") or "", float(tts.get("gainDb") or 0.0)
 
     def persona(self, pid):
         p = self.personas().get(pid)

@@ -1,4 +1,5 @@
 """Load crosstalk.toml and the Subwave admin login."""
+import base64
 import os
 import stat
 import tomllib
@@ -64,3 +65,39 @@ def admin_login(cfg):
     if not (user and pw):
         raise ConfigError(f"{p} has no SUBWAVE_ADMIN_USER / SUBWAVE_ADMIN_PASS (or ADMIN_USER / ADMIN_PASS)")
     return user, pw
+
+
+def read_secret_file(p):
+    st = p.stat()
+    if not p.is_file() or st.st_uid != os.getuid():
+        raise ConfigError(f"{p}: must be a regular file you own")
+    if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise ConfigError(f"{p} is readable by others: chmod 600 it first")
+    return p.read_text().strip()
+
+
+def auth_header(cfg, kind="prep"):
+    """The Authorization header for the station API. Never printed, never logged.
+
+    Preferred: an operator token (made in Subwave's web admin, revocable).
+      kind "air"  -> SUBWAVE_AIR_TOKEN or station.air_token_file  (scopes read + air: the noon run)
+      kind "prep" -> SUBWAVE_TOKEN or station.token_file          (scope admin: upload, delete, checks)
+    Fallback for "prep" only: the admin login (SUBWAVE_ADMIN_USER / SUBWAVE_ADMIN_PASS or admin_env_file).
+    """
+    st = cfg.get("station", {})
+    env, key = ("SUBWAVE_AIR_TOKEN", "air_token_file") if kind == "air" else ("SUBWAVE_TOKEN", "token_file")
+    token = os.environ.get(env)
+    if not token and st.get(key):
+        token = read_secret_file(path_of(cfg, st[key]))
+    if token:
+        api = st.get("api", "")
+        host = api.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
+        if api.startswith("http://") and host not in ("127.0.0.1", "localhost", "::1") and not st.get("allow_plain_http"):
+            raise ConfigError("refusing to send a token over plain http to another machine: use https, "
+                              "or set station.allow_plain_http = true if the link is private (a VPN or tailnet)")
+        return f"Bearer {token}"
+    if kind == "air":
+        raise ConfigError("the on-air run needs its own token: SUBWAVE_AIR_TOKEN or station.air_token_file "
+                          "(scopes read + air), so the noon job can press play and nothing else")
+    user, pw = admin_login(cfg)
+    return "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()

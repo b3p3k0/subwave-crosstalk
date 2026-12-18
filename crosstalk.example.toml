@@ -1,0 +1,108 @@
+# subwave-crosstalk configuration. Copy to crosstalk.toml (git ignores it) and edit.
+# Relative paths are read from this file's folder.
+
+[station]
+name = "Example Radio"
+# The Subwave controller's API, as seen from where you run the kit.
+api = "http://127.0.0.1:7700/api"
+# Admin login: either export SUBWAVE_ADMIN_USER and SUBWAVE_ADMIN_PASS, or name a file holding
+# those two lines (ADMIN_USER / ADMIN_PASS also work). The file must be chmod 600.
+admin_env_file = ""
+# Better: operator tokens made in Subwave's web admin (revocable, and they can't lock you out).
+#   token_file      scope admin: upload, delete, checks         (or env SUBWAVE_TOKEN)
+#   air_token_file  scopes read + air: the only one the on-air run holds  (or env SUBWAVE_AIR_TOKEN)
+# Token files must be chmod 600. Tokens are refused over plain http to another machine unless:
+token_file = ""
+air_token_file = ""
+allow_plain_http = false
+
+[show]
+name = "Crosstalk"
+description = "the lunchtime news round table"
+airs = "at noon on weekdays"
+anchor = "HARRIET"                    # the moderator's speaker tag, one of [cast.*] below
+default_panel = ["BEA", "WES"]        # guests when a plan names none
+house_rules_file = "cast/house-rules.md"
+# The show and persona the air kit works with (air/air.sh): see docs/REFERENCE.md.
+show_id = "s_crosstalk"
+persona_id = "p_your_anchor_persona"
+
+# One table per host. The table name is the speaker tag in scripts: capital letters only.
+#   persona    the Subwave persona whose voice this host uses (voice backend "subwave")
+#   voice      the voice id, for the "remote" and "openai" backends
+#   soul_file  the character note the writer model gets, word for word
+#   name       how the transcript names them
+#   gain_db    optional: overrides the persona's own gain
+[air]
+timezone = "America/New_York"         # the station's clock, for the times below
+part_times   = ["12:00:20", "12:15:00", "12:30:00", "12:45:00"]   # when each part may start
+# Latest start for each part: past it, the part and every part after it are skipped. A queued part can't
+# be taken back, so keep each one early enough to finish inside the show: show end, minus the part's
+# length, minus your longest track.
+latest_start = ["12:05:00", "12:25:00", "12:38:00", "12:47:00"]
+max_wait_on_air_s = 900               # a part not heard this long after its press stops the run
+
+[cast.HARRIET]
+name = "Harriet Vale"
+persona = "p_your_anchor_persona"
+soul_file = "cast/hosts/anchor.md"
+
+[cast.BEA]
+name = "Bea Okonjo"
+persona = "p_your_first_guest"
+soul_file = "cast/hosts/guest-bea.md"
+
+[cast.WES]
+name = "Wes Tran"
+persona = "p_your_second_guest"
+soul_file = "cast/hosts/guest-wes.md"
+
+[writer]
+# Any OpenAI-compatible chat completions endpoint.
+url = "http://127.0.0.1:8080/v1/chat/completions"
+model = "your-model-name"
+api_key_env = ""                      # name of an environment variable holding a key, if the server needs one
+temperature = 0.8
+words_per_minute = 150
+# Passed through as-is. These suit llama.cpp's server; drop what your server rejects.
+extra = { top_p = 0.92, repeat_penalty = 1.1, cache_prompt = true, chat_template_kwargs = { enable_thinking = false } }
+
+[voice]
+# subwave: the station renders every line with each persona's own engine and voice (admin API).
+# remote:  Subwave's remote TTS contract, POST {url}/speak {text, voice} -> WAV.
+# openai:  an OpenAI-style speech server, POST {url}/v1/audio/speech.
+backend = "subwave"
+url = ""
+model = ""
+
+[ears]
+# Optional. An OpenAI-style transcription endpoint (a Whisper server). With it, each sentence is
+# recorded up to `takes` times and the take that best matches the script wins; without it, one take.
+url = ""                              # e.g. "http://127.0.0.1:8000/v1/audio/transcriptions"
+model = "Systran/faster-whisper-large-v3"
+language = "en"
+takes = 3
+# Names the ears always write another way, so they don't count as misreads.
+heard_as = [
+  { pattern = '\bcross talk\b', as = "crosstalk" },
+]
+
+[master]
+lufs = -16.0                          # loudness target: match your station's jingles
+true_peak = -4.5
+
+# Spellings handed to the voice only; the script and transcript keep the real word.
+# `voices` limits a rule to some hosts (different voices stumble on different words).
+[[respell]]
+pattern = '\bHEPA\b'
+say = "hepa"
+
+[[respell]]
+# "lead" the metal, said like "led"; skips the verb's common shapes ("lead to", "lead author").
+pattern = '\b([Ll])ead\b(?! (?:to|the way|us|them|him|her|a |an |off\b|authors?\b|researchers?\b|story\b|role\b))'
+say = '\1ed'
+
+# [[respell]]
+# pattern = '\bChemours\b'
+# say = "Kem oars"
+# voices = ["WES"]
