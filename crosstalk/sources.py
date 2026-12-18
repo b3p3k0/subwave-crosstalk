@@ -92,12 +92,14 @@ def main(argv=None):
         for w in wavs:
             inputs += ["-i", str(w)]
         k = len(wavs)
-        inputs += ["-f", "lavfi", "-t", "2", "-i", "anullsrc=r=24000:cl=mono"]
         filt = [f"[{i}:a]aresample=24000,aformat=channel_layouts=mono[a{i}]" for i in range(k)]
-        gaps = max(1, k - 1)
-        filt.append(f"[{k}:a]asplit={gaps}" + "".join(f"[s{j}]" for j in range(gaps)))
-        chain = "".join(f"[a{i}][s{i}]" if i < k - 1 else f"[a{i}]" for i in range(k))
-        filt.append(f"{chain}concat=n={2 * k - 1}:v=0:a=1[out]")
+        if k == 1:
+            filt.append("[a0]anull[out]")
+        else:
+            inputs += ["-f", "lavfi", "-t", "2", "-i", "anullsrc=r=24000:cl=mono"]
+            filt.append(f"[{k}:a]asplit={k - 1}" + "".join(f"[s{j}]" for j in range(k - 1)))
+            chain = "".join(f"[a{i}][s{i}]" if i < k - 1 else f"[a{i}]" for i in range(k))
+            filt.append(f"{chain}concat=n={2 * k - 1}:v=0:a=1[out]")
         subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filt),
                         "-map", "[out]", "-ac", "1", "-b:a", "64k", str(out / "episode.mp3")], check=True)
     print(f"wrote {out}/transcript.txt, facts-used.md, episode.json" + ("" if a.no_audio else ", episode.mp3"))

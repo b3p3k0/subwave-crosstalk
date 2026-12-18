@@ -1,0 +1,12 @@
+{
+ "part": "part1",
+ "minutes": 4,
+ "panel": ["BEA", "WES"],
+ "brief": "1) Harriet opens the show: the hour, one story at the table today, and she introduces Bea and Wes. Short: three sentences.\n2) The story: twice a year most of the country changes its clocks. Driving question: should we stop, and if so, which time do we keep? Harriet sets it up in plain words (what daylight saving time is, when the clocks change, that Congress has tried to end the switch), then hands off. Guests answer each other. Harriet closes the part by saying music is next.",
+ "sides": {
+  "BEA": "keep standard time all year: morning light matters most for sleep and for kids at bus stops in winter",
+  "WES": "keep daylight saving time all year: evening light is when people shop, play and get home safely, and that is what most people say they want"
+ },
+ "heard": "",
+ "facts": "D-1 Since 2007, daylight saving time in the United States starts on the second Sunday in March and ends on the first Sunday in November. (Energy Policy Act of 2005; US Naval Observatory)\nD-2 Hawaii and most of Arizona do not observe daylight saving time; the Navajo Nation in Arizona does. (US Department of Transportation)\nD-3 In March 2022 the US Senate passed the Sunshine Protection Act, which would have made daylight saving time permanent, by unanimous consent; the House did not vote on it, and it did not become law. (Congress.gov, S.623, 117th Congress)\nD-4 The US tried year-round daylight saving time in January 1974 during the energy crisis; it was unpopular in the dark winter mornings, and Congress ended it that October. (Congressional Research Service)\nD-5 The American Academy of Sleep Medicine supports ending the clock changes in favour of permanent standard time, which it says better matches the body's clock. (AASM position statement, 2020)\nD-6 The European Parliament voted in March 2019 to end the seasonal clock change; member states have not agreed on how, and the change has not happened. (European Parliament)"
+}
