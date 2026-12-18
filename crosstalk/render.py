@@ -262,6 +262,8 @@ def main(argv=None):
             if ears:
                 info["sim"] = 0.0 if info["silent"] else round(ears.similarity(s["text"], info["heard"]), 3)
             meta.write_text(json.dumps(info))
+            if any(c.get("wav_sha1") == digest for c in cands):
+                break  # the engine is deterministic: another take would be the same audio
             cands.append(info)
             if not info["silent"] and (not ears or info["sim"] >= a.good):
                 break

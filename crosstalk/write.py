@@ -42,7 +42,8 @@ things up in plain words, hands off, keeps it moving and pulls it back; the anch
 like opinions when they give opinions. Never say a guest was assigned a side.
 
 Facts: use only the facts given to you for this part. Each fact has an ID. After any sentence that states a fact,
-put its ID in square brackets, like [F2-3]; several IDs are fine, like [F2-3, F2-4]. Opinions, questions and
+put its ID in square brackets exactly as it is written in the facts, like [{id1}]; several IDs are fine, like
+[{id1}, {id2}]. Opinions, questions and
 reactions get no tag. Never invent a detail, a number, a name, a quote or a date that is not in the facts. If
 something is unknown, the hosts can say it's unknown. You don't have to use every fact. Name a source out loud only
 for a quote, a disputed claim or a contested number ("the Associated Press reported...").
@@ -84,6 +85,8 @@ def build_prompt(cfg, plan):
         if tag not in cfg["cast"] or tag == anchor:
             raise SystemExit(f"panel guest {tag!r} is not a [cast.*] guest")
     guests = "\n".join(f"{tag} (guest):\n{soul(cfg, tag)}\n" for tag in panel)
+    ids = re.findall(r"^\s*([A-Z]+\d*-[0-9A-Z]+[a-z]?)\b", facts_text(plan), re.M) or ["A-1", "A-2"]
+    ids = (ids + ids)[:2] if len(ids) < 2 else ids[:2]
     tags = ", ".join(f"{t}:" for t in [anchor, *panel])
     rules = ""
     if show.get("house_rules_file"):
@@ -92,7 +95,7 @@ def build_prompt(cfg, plan):
         show=show.get("name", "the show"), description=show.get("description", "a talk segment"),
         station=cfg["station"].get("name", "the station"), airs=show.get("airs", "at a set time"),
         count=len(panel) + 1, tags=tags, anchor=anchor, anchor_name=anchor.title(),
-        anchor_soul=soul(cfg, anchor), guests=guests, rules=rules)
+        anchor_soul=soul(cfg, anchor), guests=guests, rules=rules, id1=ids[0], id2=ids[1])
     words = int(plan["minutes"] * cfg.get("writer", {}).get("words_per_minute", 150))
     sides = plan.get("sides") or {}
     side_txt = "".join(f"\n- {k.title()} argues: {v}" for k, v in sides.items())

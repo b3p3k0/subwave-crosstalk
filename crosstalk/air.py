@@ -1,6 +1,7 @@
 """Put an episode on air through the station's API: no root, no access to the station's files.
 
   python3 -m crosstalk air check
+  python3 -m crosstalk air ids                                      (lists show and persona ids)
   python3 -m crosstalk air upload EPISODE_DIR [--date YYYY-MM-DD]   (prep token)
   python3 -m crosstalk air run EPISODE_DIR [--dry-run]              (air token; start it from cron before the show)
   python3 -m crosstalk air stop EPISODE_DIR
@@ -305,6 +306,19 @@ def cmd_cleanup(cfg, a):
     return 0
 
 
+def cmd_ids(cfg, a):
+    """The show and persona ids on the station, for the config."""
+    station = Subwave(cfg)
+    s = station.settings()
+    print("shows:")
+    for x in sorted(s.get("shows") or [], key=lambda x: x.get("name", "")):
+        print(f"  {x.get('id')}  {x.get('name', '')}")
+    print("personas:")
+    for pid, p in sorted(station.personas().items(), key=lambda kv: kv[1].get("name", "")):
+        print(f"  {pid}  {p.get('name', '')}")
+    return 0
+
+
 def cmd_stop(cfg, a):
     d = air_dir(a.episode)
     (d / "STOP").write_text(dt.datetime.now().isoformat() + "\n")
@@ -502,7 +516,7 @@ def cmd_run(cfg, a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="crosstalk air")
-    ap.add_argument("command", choices=["check", "upload", "run", "stop", "status", "cleanup"])
+    ap.add_argument("command", choices=["check", "ids", "upload", "run", "stop", "status", "cleanup"])
     ap.add_argument("episode", nargs="?")
     ap.add_argument("--dry-run", action="store_true", help="run only: every check once, now; no press, no waiting")
     ap.add_argument("--today", action="store_true",
@@ -515,13 +529,13 @@ def main(argv=None):
     if a.date and a.command != "upload":
         ap.error("--date is for `upload` only")
     cfg = config.load(a.config)
-    if a.command != "check" and not a.episode:
+    if a.command not in ("check", "ids") and not a.episode:
         ap.error("EPISODE_DIR is required")
     if a.today:
         if a.command not in ("run", "status", "stop"):
             ap.error("--today is for run, status and stop")
         resolve_today(cfg, a)
-    fn = {"check": cmd_check, "upload": cmd_upload, "run": cmd_run, "stop": cmd_stop,
+    fn = {"check": cmd_check, "ids": cmd_ids, "upload": cmd_upload, "run": cmd_run, "stop": cmd_stop,
           "status": cmd_status, "cleanup": cmd_cleanup}[a.command]
     return fn(cfg, a)
 

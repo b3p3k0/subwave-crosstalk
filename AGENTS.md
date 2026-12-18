@@ -7,8 +7,10 @@ order, what you may run without asking, and where you stop for a person.
 A news show on a real station reaches real listeners. The kit is built so that every step that reaches them
 is deliberate. Keep it that way.
 
-**The air runner is new.** It has not yet played a show on a live station. Until your human has watched it
-do so, treat every real `air run` as a test they attend.
+Your job, once things are set up, is the daily loop in the README ("Running it every day"): produce each
+episode the afternoon before, re-check it the morning of the show, and publish the sources after. Cron and the
+air token put it on air; you don't need to be awake at air time. Your human listens and gives notes; work them
+into the next show.
 
 Run every command from the repository's root (where `crosstalk.toml` lives); paths below are from there.
 
@@ -55,10 +57,11 @@ Run every command from the repository's root (where `crosstalk.toml` lives); pat
 1. Read `crosstalk.example.toml`. Copy it to `crosstalk.toml`. Fill in what you can find; ask the human for the
    rest: the station API address, the show id, which personas are the anchor and the guests, and the writer model.
 2. Tokens. Ask the human for two pairing codes from the web admin (Connect › Access › Pair a device: one with
-   `admin` ticked, one with `read` and `air`). Run `python3 -m crosstalk pair prep` and `pair air`, giving each
+   only `admin` ticked, which means unticking the card's default `read` and `air`; one with only `read` and `air`). Run `python3 -m crosstalk pair prep` and `pair air`, giving each
    code on standard input. The token goes straight into the file the config names and is never printed. Never
    open, print or copy those files.
-3. Run `python3 -m crosstalk check`. Fix every `FAIL`.
+3. Run `python3 -m crosstalk air ids` to list the station's show and persona ids for the config (the show must
+   be on the schedule at the parts' hour), then `python3 -m crosstalk check`. Fix every `FAIL`.
 4. Run `python3 -m crosstalk air check`. Every `PROBLEM` is a station setting; tell the human which and why
    (README, "Station setup"). Jingle rotation must be off, **and the mixer restarted since**, before any upload.
    The check can see the setting but not the restart: ask the human to confirm it.
@@ -68,7 +71,7 @@ Run every command from the repository's root (where `crosstalk.toml` lives); pat
 
 ## Producing an episode
 
-Work in `episodes/YYYY-MM-DD/` (the air date). Start about a day before air, not more: news moves. Keep your
+Work in `episodes/YYYY-MM-DD/` (the air date); `python3 -m crosstalk new YYYY-MM-DD` makes it. Start about a day before air, not more: news moves. Keep your
 lineup notes in `episodes/DATE/PLAN.md` and second-opinion verdicts in `episodes/DATE/review/`.
 
 1. **Lineup.** Pick the stories from `docs/TOPIC-POOL.md`'s beats; no beat leads two days running. Decide each
@@ -105,6 +108,23 @@ lineup notes in `episodes/DATE/PLAN.md` and second-opinion verdicts in `episodes
 | A voice sounds wrong in every line | Stop rendering; the voice engine may have fallen back or changed. Tell the human |
 | The writer keeps inventing | Fewer facts, a more concrete brief, a fresh draft. Don't ask it to revise its own draft: it copies it |
 | You're unsure whether something is safe to air | It isn't. Ask |
+
+## What the kit can't stop
+
+Read the README's Security table; these are the parts that depend on you:
+
+- The prep token is an admin token. The kit uses it only for upload, cleanup and checks, but with it and a shell
+  you could change station settings through the API. Don't. The kit never changes settings, and neither do you.
+- "Ask before upload" is a rule you keep, not one the kit enforces.
+- A part the station has queued can't be recalled. Keep `latest_start` honest, and run `air cleanup` after every
+  show so nothing is left in the jingle library.
+- If your writer or reviewer is a hosted model, scripts and facts go to that provider. Say so to your human if
+  they haven't chosen that knowingly.
+
+## Contributing as an agent
+
+If you change the kit itself, follow the README's "Contributing" section: small pull requests, tests passing,
+no station details, and say which model wrote the change. A person reads it before review.
 
 ## Where things are
 

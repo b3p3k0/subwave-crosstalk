@@ -82,11 +82,13 @@ so do it when the station's hosts aren't talking much, or accept a slower render
 ```bash
 git clone https://github.com/b3p3k0/subwave-crosstalk.git
 cd subwave-crosstalk
-python3 -m pip install numpy        # or use your distribution's python3-numpy
+sudo apt install python3-numpy ffmpeg     # Debian and Ubuntu; elsewhere, numpy and ffmpeg however your system packages them
 cp crosstalk.example.toml crosstalk.toml
 ```
 
-Edit `crosstalk.toml`. Every key has a comment. The ones that matter first:
+Edit `crosstalk.toml`. Every key has a comment. The ones that matter first are below. The show and persona
+ids come from your station: do [Station setup](#station-setup) first, then run `python3 -m crosstalk air ids`
+to list them.
 
 | Key | What to put |
 |---|---|
@@ -111,11 +113,12 @@ for the token and saves it:
 
 1. Set `station.token_file` and `station.air_token_file` in `crosstalk.toml` (e.g. `secrets/prep.token`,
    `secrets/air.token`; git ignores both).
-2. In the web admin, open **Connect › Access › Pair a device**, tick `admin`, and press **Make a pairing
-   code**. It's six digits, works once, for five minutes.
+2. In the web admin, open **Connect › Access › Pair a device**. The card starts with `read` and `air`
+   ticked: untick both, tick `admin`, and press **Make a pairing code**. It's six digits, works once, for five minutes.
 3. Run `python3 -m crosstalk pair prep` and type the code. The token goes straight into the file, mode
    600, and is never printed.
-4. Do the same with `read` and `air` ticked, and `python3 -m crosstalk pair air`.
+4. Make a second code with only `read` and `air` ticked (the card's default), and run
+   `python3 -m crosstalk pair air`.
 
 You can also set `SUBWAVE_TOKEN` and `SUBWAVE_AIR_TOKEN` instead of files. The kit refuses a token file
 others can read, and refuses to send any login over plain `http` to another machine unless you say the
@@ -147,9 +150,10 @@ In Subwave's web admin:
    in Settings › Broadcast & mixer: the mixer reads the ratio only when it starts. Uploaded parts
    are stored as jingles, and with rotation on they could play on their own at any hour. This turns
    automatic jingles off for the whole station, not only this show.
-2. **The show**: create the show the segment airs in, and give it music that sits well under talk. In
-   the show's settings, turn banter and talk pauses off, and any requests or segments the show takes, so
-   the only talk in the hour is your parts.
+2. **The show**: create the show the segment airs in, give it music that sits well under talk, and put it
+   on the schedule at the hour your parts play. The runner checks that this show is on air before every
+   part. In the show's settings, turn banter and talk pauses off, and any requests or segments the show
+   takes, so the only talk in the hour is your parts.
 3. **The show's host**: a persona's frequency applies on every show it hosts, so give this show a
    persona of its own (ours is a copy of the anchor, used only here) and set that one silent. The kit
    checks the show and persona exist; it never changes your settings.
@@ -170,7 +174,11 @@ show and persona exist, and this machine's clock agrees with the station's. Fix 
 
 ## Make an episode
 
-One folder per episode:
+One folder per episode, named for its air date. `crosstalk new` makes it:
+
+```bash
+python3 -m crosstalk new 2026-12-18                  # add --from-example to start from the example plan and script
+```
 
 ```
 episodes/2026-12-18/
@@ -328,7 +336,7 @@ ones change the station, and what to ask the human first.
 ## How it's tested
 
 - **On air.** We built this in flight, on our own station, and it runs our weekday show.
-- **Unit tests.** `python3 -m pytest tests/` runs the air runner against a fake Subwave station: each part
+- **Unit tests.** `python3 -m pytest tests/` (install `python3-pytest` or `pip install pytest`) runs the air runner against a fake Subwave station: each part
   plays once and in order, a STOP file or the wrong show or an override stops it, a second run refuses, the
   wrong date refuses, uploads refuse while rotation is on, and no token reaches the log.
 - **A clean install, followed literally.** Before each release, a tester (a person or an agent) installs

@@ -3,6 +3,7 @@ import sys
 
 USAGE = """usage: python3 -m crosstalk COMMAND ...
 
+  new DATE                      make an episode folder: episodes/DATE/ with plans/, script/ and the rest
   check                         read the config, reach the station, list each host's voice
   pair prep|air                 trade a pairing code from the web admin for a token file
   write PLAN.json OUTDIR        draft one part with the writer model
@@ -18,7 +19,9 @@ def main():
         print(USAGE)
         return 0
     cmd, rest = sys.argv[1], sys.argv[2:]
-    if cmd == "check":
+    if cmd == "new":
+        from .new import main as run
+    elif cmd == "check":
         from .check import main as run
     elif cmd == "pair":
         from .pair import main as run
@@ -33,7 +36,14 @@ def main():
     else:
         print(USAGE)
         return 2
-    return run(rest)
+    try:
+        return run(rest)
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, TimeoutError, ValueError, RuntimeError) as e:
+        from .http import redact
+        print(f"crosstalk {cmd}: {redact(e)}", file=sys.stderr)
+        return 1
 
 
 sys.exit(main())
