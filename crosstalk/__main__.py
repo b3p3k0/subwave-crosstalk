@@ -4,6 +4,7 @@ import sys
 USAGE = """usage: python3 -m crosstalk COMMAND ...
 
   check                         read the config, reach the station, list each host's voice
+  pair prep|air                 trade a pairing code from the web admin for a token file
   write PLAN.json OUTDIR        draft one part with the writer model
   render SCRIPT.txt OUTDIR      record a script in the hosts' voices and master it
   air COMMAND EPISODE_DIR       check | upload | run | stop | status | cleanup (see docs/REFERENCE.md)
@@ -19,6 +20,8 @@ def main():
     cmd, rest = sys.argv[1], sys.argv[2:]
     if cmd == "check":
         from .check import main as run
+    elif cmd == "pair":
+        from .pair import main as run
     elif cmd == "write":
         from .write import main as run
     elif cmd == "render":

@@ -24,7 +24,7 @@ def part_no(p):
 
 
 def paragraphs(script):
-    for para in script.read_text().split("\n\n"):
+    for para in re.split(r"\n\s*\n", script.read_text()):
         para = "\n".join(l for l in para.splitlines() if not l.lstrip().startswith("#")).strip()
         m = re.match(r"([A-Z]+):\s*(.*)", para, re.S)
         if m:
@@ -35,7 +35,10 @@ def plan_facts(plan_path):
     if not plan_path.exists():
         return {}
     facts = {}
-    for line in json.loads(plan_path.read_text()).get("facts", "").splitlines():
+    facts_field = json.loads(plan_path.read_text()).get("facts", "")
+    if isinstance(facts_field, list):
+        facts_field = "\n".join(str(x) for x in facts_field)
+    for line in facts_field.splitlines():
         m = re.match(r"\s*([A-Z]+\d*-[0-9A-Z]+[a-z]?)\b[\s:.)-]*(.*)", line)
         if m:
             facts[m.group(1)] = m.group(2).strip()
@@ -48,6 +51,7 @@ def main(argv=None):
     ap.add_argument("outdir")
     ap.add_argument("--title", default="")
     ap.add_argument("--no-audio", action="store_true")
+    ap.add_argument("--all-parts", action="store_true", help="include parts the air log never heard on air")
     ap.add_argument("--config", default=None)
     a = ap.parse_args(argv)
     cfg = config.load(a.config)
@@ -57,6 +61,19 @@ def main(argv=None):
     scripts = sorted(ep.glob("script/part*.txt"), key=part_no)
     if not scripts:
         raise SystemExit(f"no script/partN.txt under {ep}")
+    air_log = ep / "air" / "air.log"
+    if air_log.exists() and not a.all_parts:
+        aired = set()
+        for line in air_log.read_text().splitlines():
+            rec = json.loads(line) if line.strip() else {}
+            if rec.get("step") == "ON AIR":
+                aired.add(rec.get("part"))
+        skipped = [part_no(x) for x in scripts if part_no(x) not in aired]
+        if skipped:
+            print(f"left out parts {skipped}: the air log never heard them on air (--all-parts to include them)")
+        scripts = [x for x in scripts if part_no(x) in aired]
+        if not scripts:
+            raise SystemExit("the air log shows no part on air; nothing to publish (--all-parts to override)")
     title = a.title or f"{cfg['show'].get('name', 'Show')}, {ep.name}"
     lines = [title, "A transcript of the talk only. Fact tags are removed.", ""]
     used_md = [f"# Facts used on air: {title}", ""]

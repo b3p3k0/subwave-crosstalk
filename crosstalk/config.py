@@ -1,6 +1,8 @@
 """Load crosstalk.toml and the Subwave admin login."""
 import base64
 import os
+import re
+import urllib.parse
 import stat
 import tomllib
 from pathlib import Path
@@ -25,8 +27,8 @@ def load(path=None):
     if anchor not in cast:
         raise ConfigError(f"show.anchor {anchor!r} is not one of the [cast.*] tags: {', '.join(cast)}")
     for tag in cast:
-        if not tag.isalpha() or not tag.isupper():
-            raise ConfigError(f"cast tag {tag!r}: use capital letters only (it is the speaker tag in scripts)")
+        if not re.fullmatch(r"[A-Z]+", tag):
+            raise ConfigError(f"cast tag {tag!r}: use the capital letters A to Z only (it is the speaker tag in scripts)")
     return cfg
 
 
@@ -76,28 +78,47 @@ def read_secret_file(p):
     return p.read_text().strip()
 
 
+def _check_transport(cfg):
+    st = cfg.get("station", {})
+    u = urllib.parse.urlsplit(st.get("api", ""))
+    if u.scheme.lower() not in ("http", "https"):
+        raise ConfigError(f"station.api must start with http:// or https://")
+    if u.scheme.lower() == "http" and (u.hostname or "") not in ("127.0.0.1", "localhost", "::1") \
+            and not st.get("allow_plain_http"):
+        raise ConfigError("refusing to send a login over plain http to another machine: use https, "
+                          "or set station.allow_plain_http = true if the link is private (a VPN or tailnet)")
+
+
+def _clean(secret, what):
+    if not re.fullmatch(r"[\x21-\x7e]+", secret or ""):
+        raise ConfigError(f"the {what} has spaces, line breaks or other characters a login can't carry: check the file")
+    from .http import register_secret
+    register_secret(secret)
+    return secret
+
+
 def auth_header(cfg, kind="prep"):
     """The Authorization header for the station API. Never printed, never logged.
 
     Preferred: an operator token (made in Subwave's web admin, revocable).
-      kind "air"  -> SUBWAVE_AIR_TOKEN or station.air_token_file  (scopes read + air: the noon run)
+      kind "air"  -> SUBWAVE_AIR_TOKEN or station.air_token_file  (scopes read + air: the on-air run)
       kind "prep" -> SUBWAVE_TOKEN or station.token_file          (scope admin: upload, delete, checks)
     Fallback for "prep" only: the admin login (SUBWAVE_ADMIN_USER / SUBWAVE_ADMIN_PASS or admin_env_file).
     """
+    _check_transport(cfg)
     st = cfg.get("station", {})
     env, key = ("SUBWAVE_AIR_TOKEN", "air_token_file") if kind == "air" else ("SUBWAVE_TOKEN", "token_file")
     token = os.environ.get(env)
     if not token and st.get(key):
         token = read_secret_file(path_of(cfg, st[key]))
     if token:
-        api = st.get("api", "")
-        host = api.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
-        if api.startswith("http://") and host not in ("127.0.0.1", "localhost", "::1") and not st.get("allow_plain_http"):
-            raise ConfigError("refusing to send a token over plain http to another machine: use https, "
-                              "or set station.allow_plain_http = true if the link is private (a VPN or tailnet)")
-        return f"Bearer {token}"
+        return f"Bearer {_clean(token, 'token')}"
     if kind == "air":
         raise ConfigError("the on-air run needs its own token: SUBWAVE_AIR_TOKEN or station.air_token_file "
-                          "(scopes read + air), so the noon job can press play and nothing else")
+                          "(scopes read + air), so the on-air run holds no admin login")
     user, pw = admin_login(cfg)
-    return "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
+    if "\n" in pw or "\r" in pw:
+        raise ConfigError("the admin password has a line break in it: check the file")
+    from .http import register_secret
+    register_secret(pw)
+    return "Basic " + _clean(base64.b64encode(f"{user}:{pw}".encode()).decode(), "login")

@@ -10,3 +10,6 @@ takes/
 episodes/
 __pycache__/
 *.pyc
+*.token
+secrets/
+check-voices/

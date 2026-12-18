@@ -33,7 +33,8 @@ def split_for_cap(text, cap=PREVIEW_MAX):
     marks = [m.end() for m in re.finditer(r"[,;:]\s|\s[-–—]\s", text)]
     if not marks:
         marks = [m.start() for m in re.finditer(r"\s", text)]
-    cut = min(marks, key=lambda i: abs(i - len(text) / 2))
+    marks = [i for i in marks if 0 < i < len(text)]
+    cut = min(marks, key=lambda i: abs(i - len(text) / 2)) if marks else cap
     return split_for_cap(text[:cut].strip(), cap) + split_for_cap(text[cut:].strip(), cap)
 
 
@@ -62,8 +63,9 @@ class Voices:
         return engine, voice, gain
 
     def key(self, who):
+        """Identifies the voice for the take cache: backend, server and model as well as the voice."""
         engine, voice, _ = self.voice_of(who)
-        return f"{engine}:{voice}"
+        return f"{self.backend}|{self.url}|{self.model}|{engine}:{voice}"
 
     def gain_db(self, who):
         return self.voice_of(who)[2]
@@ -72,8 +74,9 @@ class Voices:
         engine, voice, _ = self.voice_of(who)
         if self.backend == "subwave":
             pieces = []
+            extras = self.station.persona_extras(self.cast[who]["persona"])
             for chunk in split_for_cap(text):
-                data, _ = self.station.preview(engine, voice, chunk)
+                data, _ = self.station.preview(engine, voice, chunk, extras)
                 if pieces:
                     pieces.append(np.zeros(int(SR * CHUNK_GAP), dtype=np.float32))
                 pieces.append(decode(data))

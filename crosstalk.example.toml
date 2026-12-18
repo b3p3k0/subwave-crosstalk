@@ -8,12 +8,12 @@ api = "http://127.0.0.1:7700/api"
 # Admin login: either export SUBWAVE_ADMIN_USER and SUBWAVE_ADMIN_PASS, or name a file holding
 # those two lines (ADMIN_USER / ADMIN_PASS also work). The file must be chmod 600.
 admin_env_file = ""
-# Better: operator tokens made in Subwave's web admin (revocable, and they can't lock you out).
+# Better: operator tokens (revocable, and they can't lock you out). Make them with `crosstalk pair`.
 #   token_file      scope admin: upload, delete, checks         (or env SUBWAVE_TOKEN)
 #   air_token_file  scopes read + air: the only one the on-air run holds  (or env SUBWAVE_AIR_TOKEN)
 # Token files must be chmod 600. Tokens are refused over plain http to another machine unless:
-token_file = ""
-air_token_file = ""
+token_file = "secrets/prep.token"
+air_token_file = "secrets/air.token"
 allow_plain_http = false
 
 [show]
@@ -23,9 +23,18 @@ airs = "at noon on weekdays"
 anchor = "HARRIET"                    # the moderator's speaker tag, one of [cast.*] below
 default_panel = ["BEA", "WES"]        # guests when a plan names none
 house_rules_file = "cast/house-rules.md"
-# The show and persona the air kit works with (air/air.sh): see docs/REFERENCE.md.
+# The show the parts air in, and the show's own (silent) host persona: `crosstalk air check` lists the ids.
 show_id = "s_crosstalk"
-persona_id = "p_your_anchor_persona"
+persona_id = "p_your_silent_show_host"
+
+[air]
+timezone = "America/New_York"         # the station's clock, for the times below
+part_times   = ["12:00:20", "12:14:00", "12:28:00", "12:42:00"]   # when each part may start
+# Latest start for each part: past it, that part and every part after it are skipped. A queued part can't
+# be taken back, so each must still finish inside the show if it starts at its latest: show end, minus the
+# part's length, minus your longest track. Here: a 13:00 end, 7-minute tracks, parts of 10, 10, 10 and 5 minutes.
+latest_start = ["12:20:00", "12:30:00", "12:40:00", "12:48:00"]
+max_wait_on_air_s = 900               # a part not heard this long after its press stops the run
 
 # One table per host. The table name is the speaker tag in scripts: capital letters only.
 #   persona    the Subwave persona whose voice this host uses (voice backend "subwave")
@@ -33,15 +42,6 @@ persona_id = "p_your_anchor_persona"
 #   soul_file  the character note the writer model gets, word for word
 #   name       how the transcript names them
 #   gain_db    optional: overrides the persona's own gain
-[air]
-timezone = "America/New_York"         # the station's clock, for the times below
-part_times   = ["12:00:20", "12:15:00", "12:30:00", "12:45:00"]   # when each part may start
-# Latest start for each part: past it, the part and every part after it are skipped. A queued part can't
-# be taken back, so keep each one early enough to finish inside the show: show end, minus the part's
-# length, minus your longest track.
-latest_start = ["12:05:00", "12:25:00", "12:38:00", "12:47:00"]
-max_wait_on_air_s = 900               # a part not heard this long after its press stops the run
-
 [cast.HARRIET]
 name = "Harriet Vale"
 persona = "p_your_anchor_persona"
@@ -103,6 +103,6 @@ pattern = '\b([Ll])ead\b(?! (?:to|the way|us|them|him|her|a |an |off\b|authors?\
 say = '\1ed'
 
 # [[respell]]
-# pattern = '\bChemours\b'
-# say = "Kem oars"
+# pattern = '\bWorcester\b'
+# say = "Wooster"
 # voices = ["WES"]

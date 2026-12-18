@@ -7,6 +7,11 @@ order, what you may run without asking, and where you stop for a person.
 A news show on a real station reaches real listeners. The kit is built so that every step that reaches them
 is deliberate. Keep it that way.
 
+**The air runner is new.** It has not yet played a show on a live station. Until your human has watched it
+do so, treat every real `air run` as a test they attend.
+
+Run every command from the repository's root (where `crosstalk.toml` lives); paths below are from there.
+
 ## Hard rules
 
 1. **No fact without a source, and no contested fact without two.** Two independent sources, or the primary
@@ -36,10 +41,11 @@ is deliberate. Keep it that way.
 | `python3 -m crosstalk sources ...` | no | yes |
 | `python3 -m crosstalk air status EPISODE` | no | yes |
 | `python3 -m crosstalk air run EPISODE --dry-run` | no | yes |
-| `python3 -m crosstalk air upload EPISODE` | **yes**: adds files to the station | ask, the first time and whenever unsure |
+| `python3 -m crosstalk air upload EPISODE` | **yes**: adds files to the station; once a run is scheduled, they air | ask, every time, unless your human has given you a standing yes in writing |
 | `python3 -m crosstalk air run EPISODE` (or a cron line for it) | **yes**: plays audio on air | ask |
 | `python3 -m crosstalk air stop EPISODE` | stops further plays | yes, whenever in doubt: it's the safe direction |
-| `python3 -m crosstalk air cleanup EPISODE` | **yes**: removes the episode's files | yes for your own episode after it aired; ask otherwise |
+| `python3 -m crosstalk air cleanup EPISODE` | **yes**: removes the episode's files | yes for your own episode after it aired, or when the log says a pressed part was never heard; ask otherwise |
+| `python3 -m crosstalk pair prep` / `pair air` | no (stores a token) | only with a pairing code your human gave you for this |
 | Any change to station settings, shows, personas or schedule | **yes** | the kit never does this. Tell the human what to set and why |
 
 "Off-peak": rendering shares the voice engine with the live station's hosts. Prefer hours when they talk least.
@@ -48,18 +54,22 @@ is deliberate. Keep it that way.
 
 1. Read `crosstalk.example.toml`. Copy it to `crosstalk.toml`. Fill in what you can find; ask the human for the
    rest: the station API address, the show id, which personas are the anchor and the guests, and the writer model.
-2. Ask the human to create two operator tokens in Subwave's web admin (prep: `admin`; air: `read` + `air`) and to
-   save each in a file with mode 600. You never see the token values.
+2. Tokens. Ask the human for two pairing codes from the web admin (Connect › Access › Pair a device: one with
+   `admin` ticked, one with `read` and `air`). Run `python3 -m crosstalk pair prep` and `pair air`, giving each
+   code on standard input. The token goes straight into the file the config names and is never printed. Never
+   open, print or copy those files.
 3. Run `python3 -m crosstalk check`. Fix every `FAIL`.
 4. Run `python3 -m crosstalk air check`. Every `PROBLEM` is a station setting; tell the human which and why
-   (README, "Station setup"). Jingle rotation must be off before any upload.
+   (README, "Station setup"). Jingle rotation must be off, **and the mixer restarted since**, before any upload.
+   The check can see the setting but not the restart: ask the human to confirm it.
 5. Write or adapt the character notes in `cast/hosts/`. Start the anchor from `TEMPLATE-anchor.md`. Read each note
    back: would a listener know these people apart from their lines alone?
 6. Render one line in every voice (`check --say`) and ask the human to listen.
 
 ## Producing an episode
 
-Work in `episodes/DATE/`. Start about a day before air, not more: news moves.
+Work in `episodes/YYYY-MM-DD/` (the air date). Start about a day before air, not more: news moves. Keep your
+lineup notes in `episodes/DATE/PLAN.md` and second-opinion verdicts in `episodes/DATE/review/`.
 
 1. **Lineup.** Pick the stories from `docs/TOPIC-POOL.md`'s beats; no beat leads two days running. Decide each
    part's job and length. Write it down in `episodes/DATE/PLAN.md`.
@@ -68,17 +78,20 @@ Work in `episodes/DATE/`. Start about a day before air, not more: news moves.
 3. **Plans.** One `plans/partN.json` per part (format: `docs/REFERENCE.md#plans`). At most about a dozen facts per
    part. Sides for each guest in a debate, as strong as you can make each one.
 4. **Sourcing check.** Count independent sources for every fact used. Fix the plans.
-5. **Draft.** `python3 -m crosstalk write plans/partN.json writing --seed S`, two or three seeds per part.
+5. **Draft.** `python3 -m crosstalk write episodes/DATE/plans/partN.json episodes/DATE/writing --seed S`, two or
+   three seeds per part.
 6. **Edit** into `script/partN.txt`. Work through `examples/episode/EDIT-NOTES.md` as a checklist. Check every
    untagged sentence: opinion, or invention? Inventions go.
 7. **Fact check.** Every tag against its fact, word by word for quotes, time words right for the air date.
 8. **Second opinion.** Send the facts and the script (nothing else) to a different model with the prompt in
    `docs/PLAYBOOK.md`. Write each finding's verdict in `review/`.
-9. **Record.** `python3 -m crosstalk render script/partN.txt audio/partN`. For every `FLAG`, decide: a name the
+9. **Record.** `python3 -m crosstalk render episodes/DATE/script/partN.txt episodes/DATE/audio/partN`. For every `FLAG`, decide: a name the
    ears don't know (fine), or a real misread (respell and render again). Ask the human to listen to at least one
    part before the first show.
-10. **Air** (with the human's yes): `air upload`, then `air run --dry-run` to see the checks pass, then the real
-    run from cron. Re-check the moving facts the morning of the show; if one moved, edit, render, upload again.
+10. **Air** (with the human's yes): `air upload episodes/DATE`, then `air run --dry-run episodes/DATE` (it checks
+    once and returns), then the real run from cron with `air run --today episodes`. Re-check the moving facts the
+    morning of the show; if one moved, edit and render, then **ask** before uploading again. Upload is refused
+    while a run holds the episode.
 11. **After air.** Read `air/air.log`: every part `ON AIR` and `finished`? Then `air cleanup` and `sources`. Publish
     the transcript and the sources page, marking any single-source fact.
 
@@ -86,8 +99,8 @@ Work in `episodes/DATE/`. Start about a day before air, not more: news moves.
 
 | Situation | Do |
 |---|---|
-| The runner logged `STOPPED` | Nothing more will play. Tell the human the reason from the log. Don't restart it in the same hour unless asked |
-| A fact turned out wrong before air | Fix the script, render, upload again (it replaces the old parts) |
+| The runner logged `STOPPED` | It presses nothing more, and won't start again for this episode. Tell the human the reason from the log. If a pressed part was never heard, run `air cleanup` now: it may still be queued |
+| A fact turned out wrong before air | Fix the script and render; ask, then upload again (it replaces the old parts) |
 | A fact turned out wrong after air | Draft a correction (`docs/PLAYBOOK.md#corrections`) for the next show and the episode's page; tell the human |
 | A voice sounds wrong in every line | Stop rendering; the voice engine may have fallen back or changed. Tell the human |
 | The writer keeps inventing | Fewer facts, a more concrete brief, a fresh draft. Don't ask it to revise its own draft: it copies it |

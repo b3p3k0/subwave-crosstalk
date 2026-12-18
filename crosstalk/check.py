@@ -6,19 +6,19 @@ With --say, renders the line in every host's voice into ./check-voices/ for a li
 """
 import argparse
 import json
+import os
 import shutil
-import urllib.request
 from pathlib import Path
 
-from . import config
+from . import config, http
 
 
-def reach(url, timeout=10):
+def reach(url, timeout=10, headers=None):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
-            return f"ok (HTTP {r.status})"
+        http.call("GET", url, headers=headers, timeout=timeout)
+        return "ok"
     except Exception as e:  # report, don't stop: this is a checklist
-        return f"FAIL ({e.__class__.__name__}: {str(e)[:80]})"
+        return f"FAIL ({http.redact(e)[:100]})"
 
 
 def main(argv=None):
@@ -66,7 +66,10 @@ def main(argv=None):
     w = cfg.get("writer") or {}
     if w.get("url"):
         base = w["url"].split("/v1/")[0]
-        rows.append(("writer model server", reach(base + "/v1/models")))
+        key = os.environ.get(w["api_key_env"]) if w.get("api_key_env") else None
+        http.register_secret(key)
+        rows.append(("writer model server", reach(base + "/v1/models",
+                                                  headers={"Authorization": f"Bearer {key}"} if key else None)))
     else:
         rows.append(("writer", "FAIL: [writer] url not set"))
     e = cfg.get("ears") or {}

@@ -24,8 +24,8 @@ own habits every day.
 | **Sport, in season** | the big international games and the biggest moments of the big leagues |
 | **The closer** | the last bite: a fun or warm story, fluff welcome |
 
-Weight the beats your listeners care about. Ours weights military and veterans' stories up, because of
-where we are, and runs them when a story ties in directly, not by forcing an angle.
+Weight the beats your listeners care about, and run a local angle when a story really ties in, rather than
+forcing one.
 
 ## Rules of thumb
 

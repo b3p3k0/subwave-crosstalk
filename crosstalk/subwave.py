@@ -1,9 +1,7 @@
-"""A small client for the Subwave admin API (HTTP basic auth)."""
-import json
-import urllib.error
-import urllib.request
+"""A small client for the Subwave controller API."""
+from urllib.parse import quote
 
-from . import config
+from . import config, http
 
 
 class Subwave:
@@ -14,21 +12,19 @@ class Subwave:
         self._settings = None
 
     def request(self, method, path, body=None, timeout=120, raw=False):
-        data = None
         headers = {"Authorization": self._auth}
-        if body is not None:
-            data = json.dumps(body).encode()
-            headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(self.api + path, data=data, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                payload = r.read()
-                ctype = r.headers.get("Content-Type", "")
-        except urllib.error.HTTPError as e:
-            detail = e.read()[:300].decode(errors="replace")
-            raise RuntimeError(f"{method} {path}: HTTP {e.code} {detail}") from None
         if raw:
-            return payload, ctype
+            import json
+            data = json.dumps(body).encode() if body is not None else None
+            if data:
+                headers["Content-Type"] = "application/json"
+            return http.call(method, self.api + path, data, headers, timeout)
+        return http.call_json(method, self.api + path, body, headers, timeout)
+
+    def post_bytes(self, path, data, content_type, timeout=300):
+        import json
+        payload, _ = http.call("POST", self.api + path, data,
+                               {"Authorization": self._auth, "Content-Type": content_type}, timeout)
         return json.loads(payload) if payload else None
 
     def health(self):
@@ -46,6 +42,24 @@ class Subwave:
             self._personas = {p["id"]: p for p in self.settings().get("personas", [])}
         return self._personas
 
+    def persona(self, pid):
+        p = self.personas().get(pid)
+        if not p:
+            raise RuntimeError(f"no persona {pid!r} on the station")
+        return p
+
+    def persona_extras(self, pid):
+        """The persona's own voice options the preview accepts: speed, language, cloud provider and model."""
+        p = self.persona(pid)
+        tts = p.get("tts") or {}
+        out = {}
+        for k in ("speed", "cloudProvider", "cloudModel"):
+            if tts.get(k) not in (None, ""):
+                out[k] = tts[k]
+        if p.get("language"):
+            out["language"] = p["language"]
+        return out
+
     def persona_voice(self, pid):
         """(engine, voice, gain_db) a persona speaks with on air; 'inherit' resolves to the station default."""
         tts = self.persona(pid).get("tts") or {}
@@ -56,13 +70,10 @@ class Subwave:
             raise RuntimeError(f"persona {pid}: no TTS engine set and no station default")
         return engine, tts.get("voice") or "", float(tts.get("gainDb") or 0.0)
 
-    def persona(self, pid):
-        p = self.personas().get(pid)
-        if not p:
-            raise RuntimeError(f"no persona {pid!r} on the station (ids: {', '.join(sorted(self.personas()))})")
-        return p
-
-    def preview(self, engine, voice, text, timeout=300):
+    def preview(self, engine, voice, text, extras=None, timeout=300):
         """Render text in an engine + voice the station already has. Returns (bytes, content type)."""
         return self.request("POST", "/settings/tts/preview",
-                            {"engine": engine, "voice": voice, "text": text}, timeout=timeout, raw=True)
+                            {"engine": engine, "voice": voice, "text": text, **(extras or {})}, timeout=timeout, raw=True)
+
+    def jingle_path(self, filename):
+        return "/jingles/" + quote(filename, safe="")

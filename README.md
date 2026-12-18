@@ -87,7 +87,7 @@ Edit `crosstalk.toml`. Every key has a comment. The ones that matter first:
 
 | Key | What to put |
 |---|---|
-| `station.api` | your controller's API, e.g. `http://127.0.0.1:7700/api` |
+| `station.api` | your controller's API base, e.g. `http://127.0.0.1:7700/api` (a bring-your-own deployment may serve it on another port without `/api`) |
 | `station.token_file`, `station.air_token_file` | two operator tokens (below) |
 | `show.show_id`, `show.anchor` | the show the segment airs in, and the anchor's speaker tag |
 | `[cast.TAG]` | one table per host: their persona id, character note and name |
@@ -96,15 +96,27 @@ Edit `crosstalk.toml`. Every key has a comment. The ones that matter first:
 
 ### Logins
 
-Make two operator tokens in Subwave's web admin:
+The kit uses two operator tokens:
 
 - a **prep** token with the `admin` scope, for uploading, deleting and checks;
-- an **air** token with the `read` and `air` scopes. It's the only login the on-air run holds: it can
-  press play and watch, nothing else.
+- an **air** token with the `read` and `air` scopes. It's the only login the on-air run holds. It can
+  do what a board operator does (play jingles, skip, fade, queue) and read the admin pages, but it can't
+  change settings, upload or delete.
 
-Save each in its own file, `chmod 600`, and point `token_file` and `air_token_file` at them (or set
-`SUBWAVE_TOKEN` and `SUBWAVE_AIR_TOKEN`). The kit refuses a token file others can read, and refuses to
-send a token over plain `http` to another machine unless you say the link is private.
+Subwave never shows a token in the web admin. It gives you a pairing code, and the kit trades the code
+for the token and saves it:
+
+1. Set `station.token_file` and `station.air_token_file` in `crosstalk.toml` (e.g. `secrets/prep.token`,
+   `secrets/air.token`; git ignores both).
+2. In the web admin, open **Connect › Access › Pair a device**, tick `admin`, and press **Make a pairing
+   code**. It's six digits, works once, for five minutes.
+3. Run `python3 -m crosstalk pair prep` and type the code. The token goes straight into the file, mode
+   600, and is never printed.
+4. Do the same with `read` and `air` ticked, and `python3 -m crosstalk pair air`.
+
+You can also set `SUBWAVE_TOKEN` and `SUBWAVE_AIR_TOKEN` instead of files. The kit refuses a token file
+others can read, and refuses to send any login over plain `http` to another machine unless you say the
+link is private.
 
 The admin user and password also work for the prep steps. Tokens are better: you can revoke one, and a
 mistyped token can't lock you out of the web console.
@@ -128,13 +140,17 @@ each plan's `panel`.
 
 In Subwave's web admin:
 
-1. **Jingles**: set the jingle ratio to 0 (off). Uploaded parts are stored as jingles, and with rotation
-   on they could play on their own at any hour.
+1. **Jingles**: set the jingle ratio to 0 (off), under Imaging, automatic jingles. Then press **Restart mixer**
+   in Settings › Broadcast & mixer: the mixer reads the ratio only when it starts. Uploaded parts
+   are stored as jingles, and with rotation on they could play on their own at any hour. This turns
+   automatic jingles off for the whole station, not only this show.
 2. **The show**: create the show the segment airs in, and give it music that sits well under talk. In
-   the show's settings, turn banter and talk pauses off, so the only talk in the hour is your parts.
-   Make the anchor persona's own frequency silent for this show, or give the show a host who stays quiet.
-   The kit checks the show and persona exist; it does not change your settings.
-3. **Max track length**: if your longest tracks run long, cap them for this show (we use seven minutes).
+   the show's settings, turn banter and talk pauses off, and any requests or segments the show takes, so
+   the only talk in the hour is your parts.
+3. **The show's host**: a persona's frequency applies on every show it hosts, so give this show a
+   persona of its own (ours is a copy of the anchor, used only here) and set that one silent. The kit
+   checks the show and persona exist; it never changes your settings.
+4. **Max track length**: if your longest tracks run long, cap them for this show (we use seven minutes).
    A part plays at the next track boundary, so a twelve-minute track would push it twelve minutes late.
 
 ### Check
@@ -195,17 +211,20 @@ python3 -m crosstalk air run episodes/2026-12-18 --dry-run   # walks the show wi
 ```
 
 The real run is one process for the whole show. Start it from cron a few minutes before the show,
-on a machine whose clock is right:
+on a machine whose clock is right. `--today` picks the episode folder named for today's date in the
+station's time zone (`air.timezone`), so the machine's own zone doesn't matter for that part:
 
 ```
-# m  h  dom mon dow   (CRON_TZ is the station's zone)
-CRON_TZ=America/New_York
-50 11 *   *   1-5  cd /path/to/subwave-crosstalk && python3 -m crosstalk air run episodes/$(date +\%F) >> air-cron.log 2>&1
+# m  h  dom mon dow    (in the machine's time zone)
+50 11 *   *   1-5  cd /path/to/subwave-crosstalk && python3 -m crosstalk air run --today episodes >> air-cron.log 2>&1
 ```
+
+The runner also refuses an episode uploaded for another date.
 
 At each part's time the runner checks it's still safe, asks the station to play the part at the next
-track boundary, and watches until the part has played. **Anything wrong stops the run, and nothing
-more is played.** The hour carries on with the show's music. Before each part it checks:
+track boundary, and watches until the part has played. **Anything wrong stops the run, and it presses
+nothing more.** The hour carries on with the show's music. (A part it already pressed may still play:
+see below.) Before each part it checks:
 
 - there is no `STOP` file in the episode's `air/` folder;
 - no schedule override is on;
@@ -220,7 +239,12 @@ python3 -m crosstalk air stop episodes/2026-12-18
 ```
 
 A part the station has already queued still plays: Subwave has no way to take a queued clip back.
-That's why every part has a latest start time.
+That's why every part has a latest start time. If the log says a pressed part was never heard on air,
+run `air cleanup` straight away and check the station: only a mixer restart clears the queue.
+
+Every press is recorded in the episode's `air/pressed.json` before it's made, and a run refuses to start
+if anything is recorded there. A restarted runner can't play a part twice. Uploading again is refused
+while a run holds the episode.
 
 ```bash
 python3 -m crosstalk air status episodes/2026-12-18    # what was uploaded, whether the runner is going, the log
@@ -239,12 +263,16 @@ episode, and say on air where to find it. It's the cheapest trust a news show ca
 
 ## Before your first show
 
-- **Jingle rotation must be off.** Subwave adds uploaded audio to its jingle rotation. With rotation
-  on, part three could play by itself at 9:40 in the morning. `air upload` refuses while it's on.
+- **Jingle rotation must be off, and the mixer restarted since.** Subwave adds uploaded audio to its
+  jingle rotation. With rotation on, part three could play by itself at 9:40 in the morning. `air upload`
+  refuses while the setting is above 0, but it can't see whether the mixer has been restarted since.
 - **A queued part can't be taken back.** Set `latest_start` for each part so that, if it starts at the
   latest moment, it still ends before the show does.
-- **Run a dry run** the day before (`air run --dry-run`) during the show's hour. It checks everything a
-  real run checks and plays nothing.
+- **Run a dry run** after uploading (`air run --dry-run`). It makes every check the real run makes, once,
+  right away, and plays nothing. Run it during the show's hour on an earlier day to see the "right show
+  on air" check pass; outside the hour it tells you which show it saw instead.
+- **Loudness**: the station re-levels every upload (to about -16 LUFS), so set `[master]` to match and
+  treat it as the level of your preview and archive copies.
 - **Run the clock check.** The runner uses this machine's clock for part times and the station's clock
   to tell when a part has finished. `air check` warns when they're more than five seconds apart.
 

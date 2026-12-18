@@ -38,7 +38,7 @@ One JSON file per part:
 | `part` | yes | the part's name, used in file names: `"part1"` |
 | `minutes` | yes | target length; the writer aims at `minutes × words_per_minute` words |
 | `brief` | yes | what this part does, step by step: who opens, what the anchor sets up, the driving question, how it ends. The more concrete, the better the draft |
-| `facts` | yes | one fact per line, each starting with an ID: `D-3 In March 2022 the Senate ... (Congress.gov)` |
+| `facts` | yes | one string, one fact per line, each starting with an ID: `D-3 In March 2022 the Senate ... (Congress.gov)`. A list of strings also works |
 | `panel` | no | the guests' speaker tags for this part; default `show.default_panel` |
 | `sides` | no | `{"TAG": "the position this guest argues"}`. Private: the hosts argue it as their own and never announce it |
 | `heard` | no | a short summary of what listeners already heard earlier in the show. A summary, never the text |
@@ -136,15 +136,18 @@ They're in `crosstalk/write.py`, in plain English. Change them there.
    at the ceiling, measured and repeated until it lands within 0.3 LU. Expressive voice models can have a 20 dB
    crest factor, so plain gain would clip.
 6. Write `final.wav` (44.1 kHz stereo), `final.mp3` (for listening), `upload.flac` (24 kHz mono, for air) and
-   `report.json`.
+   `report.json`. The station re-levels every upload to about -16 LUFS on import, so `[master]` mostly sets the
+   level of your preview and archive copies.
 
 A sentence whose best take scores under 0.85 is flagged. Most flags are names the ears don't know, and the
 audio is fine. Listen to every one anyway.
 
 ### Voice backends
 
-- **subwave** (default): `POST /api/settings/tts/preview` with the persona's engine and voice. The station applies
-  its own speech corrections, so the parts sound like the rest of your station. The preview takes at most 200
+- **subwave** (default): `POST /api/settings/tts/preview` with the persona's engine, voice, speed, language and
+  cloud provider. The station applies its own speech corrections, so the parts sound like the rest of your
+  station. Not passed (the preview doesn't take them): a cloud persona's style settings, and a voice a persona
+  inherits from the station's default slot; such hosts may sound a little different from air. The preview takes at most 200
   characters, so a longer sentence is split at the comma nearest its middle and the pieces joined with a short gap.
   Rendering shares your voice engine with the live station.
 - **remote**: Subwave's remote-TTS contract: `POST {url}/speak` with `{"text", "voice"}`, WAV back. A response
@@ -160,8 +163,8 @@ the transcript and the scoring keep the real word.
 
 ```toml
 [[respell]]
-pattern = '\bChemours\b'      # a Python regular expression
-say = "Kem oars"
+pattern = '\bWorcester\b'     # a Python regular expression
+say = "Wooster"
 voices = ["WES"]              # optional: only these hosts
 ```
 
@@ -182,15 +185,17 @@ The runner builds a schedule from those, and checks everything before each press
 | What | How |
 |---|---|
 | Upload | `POST /api/jingles/upload`; the server's file name is recorded in `air/jingles.json`. Refused while `jingleRatio` > 0 |
-| Play | `POST /api/jingles/{file}/play`. Queued for the next boundary. A second press of a pending part answers 409 and doesn't play twice |
+| Play | `POST /api/jingles/{file}/play`. Queued for the next boundary. A second press of a pending part answers 409 and doesn't play twice, but the station forgets a pending press after 30 minutes. The runner never relies on this: it records every press in `air/pressed.json` first and never presses a part twice |
 | Heard on air | `GET /api/dj/seam`: `markers.jingle` has the file name, `startedAt` and `durationSec`, with `asOf` (the station's clock) |
-| Finished | `asOf` ≥ `startedAt` + (`queuedSec` + `durationSec`) seconds |
+| Finished | `asOf` ≥ `startedAt` + (`queuedSec` + length) seconds, where length is the larger of the marker's `durationSec` and the file's own length measured at upload |
 | Override | `GET /api/schedule` → `override` |
 | Right show | `GET /api/now-playing` → `context.activeShow.id` |
-| Remove | `DELETE /api/jingles/{file}`; a 404 counts as done |
+| Remove | `DELETE /api/jingles/{file}`; "unknown jingle" (HTTP 400) counts as done |
 
-Token scopes: the runner holds only the air token (`read`, `air`): it can watch and press play, nothing more.
-Upload, delete and the checks take the prep token (`admin`).
+Token scopes: the runner holds only the air token (`read`, `air`). That's a board operator's reach (jingles,
+skip, fade, queue, the mode) plus admin reads; it can't change settings, upload or delete. Upload, delete and
+the checks take the prep token (`admin`), which can do nearly anything but manage tokens: keep it off any
+machine that doesn't need it. Make both with `crosstalk pair` (README, Logins).
 
 **Why the guards.** A pressed part can't be taken back: only a mixer restart clears the queue. So the runner never
 presses again after an error or a timeout (it watches the seam instead), and every part has a latest start. Set
@@ -204,11 +209,13 @@ manual mode, and whether a reverse proxy in front of the API limits uploads belo
 
 ### Station settings the show needs
 
-The kit reads these and never changes them:
+Set these by hand. The kit never changes them, and `air check` verifies only the first (and only the saved
+setting, not whether the mixer was restarted since):
 
-- jingle ratio 0 (no rotation);
+- jingle ratio 0 (no rotation), then a mixer restart;
 - the show's banter and talk pauses off, so the only talk in the hour is the parts;
-- the show's own host silent in that hour (persona frequency), or a host who stays quiet;
+- the show's own host silent: frequency is per persona, on every show it hosts, so give this show a persona of
+  its own;
 - a maximum track length for the show (we use seven minutes): a part waits for the track on air to end.
 
 ## Sources

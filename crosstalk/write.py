@@ -12,10 +12,9 @@ import os
 import random
 import re
 import time
-import urllib.request
 from pathlib import Path
 
-from . import config
+from . import config, http
 
 FORMAT = """You are writing one part of {show}, {description} on {station}. It is pre-recorded and airs {airs}.
 {count} people are at the table. Write their words as a radio script: every paragraph starts with the speaker's
@@ -66,6 +65,15 @@ def soul(cfg, tag):
     return re.sub(r"<!--.*?-->\s*", "", text, flags=re.S).strip()   # template comments never reach the model
 
 
+def facts_text(plan):
+    f = plan.get("facts")
+    if isinstance(f, list):
+        f = "\n".join(str(x) for x in f)
+    if not f or not str(f).strip():
+        raise SystemExit("the plan has no facts: a part with nothing to stand on invents")
+    return str(f)
+
+
 def build_prompt(cfg, plan):
     show = cfg["show"]
     anchor = show["anchor"]
@@ -94,7 +102,7 @@ def build_prompt(cfg, plan):
                if sides else "")
             + "What listeners already heard earlier in the show (a summary, not to be repeated):\n"
             + f"{plan.get('heard') or 'Nothing yet: this is the top of the show.'}\n\n"
-            + f"Facts for this part:\n{plan['facts']}")
+            + "Facts for this part:\n" + facts_text(plan))
     return system, user, words
 
 
@@ -129,9 +137,10 @@ def main(argv=None):
             raise SystemExit(f"writer.api_key_env names {w['api_key_env']}, which is not set")
         headers["Authorization"] = f"Bearer {key}"
     t0 = time.time()
-    req = urllib.request.Request(w["url"], data=json.dumps(body).encode(), headers=headers)
-    with urllib.request.urlopen(req, timeout=w.get("timeout", 1800)) as r:
-        res = json.load(r)
+    if "Authorization" in headers:
+        http.register_secret(headers["Authorization"].split(" ", 1)[1])
+    payload, _ = http.call("POST", w["url"], json.dumps(body).encode(), headers, w.get("timeout", 1800))
+    res = json.loads(payload)
     (out / f"response-{stem}.json").write_text(json.dumps(res, indent=1))
     text = (res["choices"][0]["message"].get("content") or "").strip()
     (out / f"{stem}.txt").write_text(text + "\n")

@@ -223,7 +223,9 @@ def main(argv=None):
     voices = Voices(cfg, station)
     respell = Respeller(cfg)
     ears = Ears(cfg)
-    takes = a.takes or ((cfg.get("ears") or {}).get("takes", 3) if ears else 1)
+    takes = a.takes if a.takes is not None else ((cfg.get("ears") or {}).get("takes", 3) if ears else 1)
+    if not isinstance(takes, int) or takes < 1:
+        raise SystemExit("takes must be a whole number, 1 or more")
     m = cfg.get("master") or {}
     lufs, true_peak = float(m.get("lufs", -16.0)), float(m.get("true_peak", -4.5))
 
@@ -232,6 +234,8 @@ def main(argv=None):
     takes_dir = out / "takes"
     takes_dir.mkdir(parents=True, exist_ok=True)
     sents = sentences(script.read_text(), cfg["cast"])
+    if not sents:
+        raise SystemExit(f"{script} has no lines to record")
     rng = np.random.default_rng(7)
     report = []
 
@@ -244,24 +248,26 @@ def main(argv=None):
             meta = p.with_suffix(".json")
             if not p.exists():
                 write_wav(p, voices.render(spoken, s["who"]))
-            if meta.exists():
-                info = json.loads(meta.read_text())
-                if ears and info.get("heard") is not None:
-                    info["sim"] = round(ears.similarity(s["text"], info["heard"]), 3)
-            else:
+                meta.unlink(missing_ok=True)
+            digest = hashlib.sha1(p.read_bytes()).hexdigest()
+            info = json.loads(meta.read_text()) if meta.exists() else None
+            if info is None or info.get("wav_sha1") != digest:
                 speech = trim(read_wav(p))
-                heard = ears.transcribe(p) if ears else None
-                info = {"take": k, "file": p.name, "heard": heard,
-                        "sim": round(ears.similarity(s["text"], heard), 3) if ears else None,
-                        "secs": round(len(speech) / SR, 2),
-                        "cps": round(len(s["text"]) / max(0.1, len(speech) / SR), 2)}
-                meta.write_text(json.dumps(info))
+                secs = len(speech) / SR
+                info = {"take": k, "file": p.name, "wav_sha1": digest, "heard": None, "sim": None,
+                        "secs": round(secs, 2), "cps": round(len(s["text"]) / max(0.1, secs), 2),
+                        "silent": secs < 0.15}
+            if ears and info.get("heard") is None and not info["silent"]:
+                info["heard"] = ears.transcribe(p)
+            if ears:
+                info["sim"] = 0.0 if info["silent"] else round(ears.similarity(s["text"], info["heard"]), 3)
+            meta.write_text(json.dumps(info))
             cands.append(info)
-            if not ears or info["sim"] >= a.good:
+            if not info["silent"] and (not ears or info["sim"] >= a.good):
                 break
         med = float(np.median([c["cps"] for c in cands]))
-        best = max(cands, key=lambda c: (round(c["sim"] or 0, 2), -abs(c["cps"] - med)))
-        flag = bool(ears) and best["sim"] < MIN_SIM
+        best = max(cands, key=lambda c: (not c["silent"], round(c["sim"] or 0, 2), -abs(c["cps"] - med)))
+        flag = best["silent"] or (bool(ears) and best["sim"] < MIN_SIM)
         report.append({"n": i + 1, "para": s["para"] + 1, "who": s["who"], "text": s["text"],
                        "chosen": best["take"], "flag": flag, "takes": cands})
         score = f"sim {best['sim']}" if ears else "unscored"

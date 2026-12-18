@@ -1,0 +1,54 @@
+"""Trade a pairing code from Subwave's web admin for an operator token, saved straight to a file only you can read.
+
+  python3 -m crosstalk pair prep     (the code's scope: admin)
+  python3 -m crosstalk pair air      (the code's scopes: read + air)
+
+In the web admin: Connect > Access > "Pair a device", pick the scopes, "Make a pairing code". The code is six
+digits, works once, for five minutes. Type it here when asked. The token is written to the file the config
+names (station.token_file or station.air_token_file) and never printed.
+"""
+import argparse
+import getpass
+import os
+import re
+import sys
+
+from . import config, http
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="crosstalk pair")
+    ap.add_argument("kind", choices=["prep", "air"])
+    ap.add_argument("--name", default=None, help="how the token is listed in the web admin")
+    ap.add_argument("--config", default=None)
+    a = ap.parse_args(argv)
+    cfg = config.load(a.config)
+    key = "token_file" if a.kind == "prep" else "air_token_file"
+    f = cfg.get("station", {}).get(key)
+    if not f:
+        raise SystemExit(f"set station.{key} in the config first: the token is saved there")
+    path = config.path_of(cfg, f)
+    if path.exists():
+        raise SystemExit(f"{path} exists: revoke that token in the web admin and delete the file first")
+    config._check_transport(cfg)
+    code = getpass.getpass("pairing code (6 digits, not shown): ").strip() if sys.stdin.isatty() \
+        else sys.stdin.readline().strip()
+    if not re.fullmatch(r"\d{6}", code):
+        raise SystemExit("a pairing code is six digits")
+    name = a.name or f"crosstalk-{a.kind}"
+    res = http.call_json("POST", cfg["station"]["api"].rstrip("/") + "/pair", {"code": code, "name": name}, timeout=20)
+    token = (res or {}).get("token")
+    if not token:
+        raise SystemExit("the station answered without a token")
+    http.register_secret(token)
+    scopes = sorted(res.get("scopes") or [])
+    want = ["admin"] if a.kind == "prep" else ["air", "read"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as out:
+        out.write(token + "\n")
+    print(f"saved {name} to {path} (mode 600); scopes: {', '.join(scopes)}")
+    if scopes != want:
+        print(f"note: a {a.kind} token should have exactly {', '.join(want)}. Revoke it and pair again if that "
+              "matters to you.")
+    return 0
