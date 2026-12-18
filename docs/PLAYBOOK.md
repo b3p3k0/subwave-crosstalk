@@ -1,114 +1,174 @@
 # The playbook: how a segment gets made
 
-The kit records and airs. This is the part that decides whether the show is any good. It's the method we
-settled on after our first reported special aired accurate and stilted, and after a few weeks of a daily
-round table. Change it to suit your station; keep the principles.
+We got the facts right on our first reported special, but it sounded stiff on air. After that special and a
+few weeks of doing a daily round table, we settled on the way we make the show now. The kit takes care of
+recording and getting it on air. How good it sounds depends on the work we do around that.
+
+Change the routine to suit your station. Keep the principles.
 
 ## Principles
 
-- **Facts first.** Nothing airs that isn't on the fact sheet, and nothing goes on the fact sheet without a source.
-- **Two independent sources.** Every fact that airs has two independent sources, or the primary document (the
-  filing, the release, the study, the text itself) plus one outlet that read it or reported it first-hand.
-  Copies don't count twice: a syndicated story, a rewrite "according to Reuters", or a party's own outlet
-  reporting its own case is one source. A fact with one source gets one more search; then it's dropped, or
-  said on air as single-source ("according to one report, which we couldn't confirm by air time").
-- **Look from outside too.** For national and world news, look for at least one source from outside your own
-  country, and from the country involved. If you can't find one, note that you looked.
-- **The hosts' words.** The writer model writes from each host's character note and the facts. Editors fix flow
-  and facts; they don't add facts or opinions. Keep the producer's own views out of the brief.
-- **Sides argued fairly.** In a debate, each guest is handed a side and argues it as their own, including its
-  hardest part. The anchor doesn't take sides. Give the strongest version of each side, not a straw man.
-- **Leads to check, not corrections to apply.** Every outside review (a second model, a colleague, a listener)
-  produces leads. Each is checked against the source before anything changes.
-- **Show the whole hand.** When a story involves a company whose tools your station uses, say so on air and in
-  the notes, naming every such company, not only the one in the headline.
-- **Edit with the ears.** "If you only edit the script, you've edited the wrong thing." (NPR Training)
-- **Test the path that runs at air time,** not a neighbouring one.
+Every fact that goes on air has to be on the fact sheet. To get on the sheet it needs a source.
+
+Before we air a fact, we look for two independent sources. The primary document (the filing, the release,
+the study, the text itself) counts as one, and an outlet that read it or did first-hand reporting can
+supply the other. A syndicated story still counts as one source however many places you find it. A
+rewrite "according to Reuters" adds nothing to the count, and a party reporting its own case through its
+own outlet counts as one source.
+
+If you have only one source, give it one more search. Then either drop the fact or say on air that you
+couldn't confirm it ("according to one report, which we couldn't confirm by air time").
+
+For national and world news, look for at least one source outside your own country. Look in the country
+involved, too. If you come up empty, make a note that you looked.
+
+The writer model gets the facts and each host's character note. Keep your own views out of the brief.
+As editor you can fix the flow and correct factual errors, but you can't add facts or opinions.
+
+In a debate, give each guest a side to argue as their own. Each should make the strongest case they can
+for it, even when they get to the part that's hardest to defend. The anchor stays out of the argument.
+
+A colleague or a listener can spot something you missed. So can a second model. Whatever the lead, check
+it against the source before you change anything.
+
+If a story involves a company whose tools you use at the station, say so on air and in the notes. Name
+every company in the story whose tools you use, even if only one made the headline.
+
+Listen to the recording as you edit. "If you only edit the script, you've edited the wrong thing."
+(NPR Training)
+
+When you test the show, run it through the same path it'll take at air time.
 
 ## Roles
 
-| Role | Who | Does | Never |
-|---|---|---|---|
-| Producer | you, or your agent | lineup, research, fact sheet, plans, edit, record, air | write the hosts' opinions |
-| Writer | `crosstalk write` with your model | drafts each part | see other parts' full text |
-| Editor | the producer | cut, reorder, merge, transitions, ear rules | add facts or opinions |
-| Second opinion | a different model, ideally another vendor's | findings only: accuracy, balance, listenability | write or edit copy |
-| Final ear | a person | listens to the recording | |
+You or your agent produce the show. The producer picks the lineup, does the research and puts together
+the fact sheet and plans. The producer also edits the drafts, records the show and gets it on air.
+Writing the hosts' opinions is outside the job.
+
+`crosstalk write` uses your model to draft each part. The writer never sees the full text of the other
+parts. As editor, the producer can cut and rearrange the copy, merge sentences and write transitions.
+The ear rules below apply throughout the edit. Leave the facts and opinions as they stand.
+
+For a second opinion we use a different model, ideally another vendor's. It reports what it finds wrong
+with the accuracy or balance of the script and how it sounds to a listener. It doesn't write or edit copy.
+
+A person listens to the recording for the final check.
 
 ## Steps
 
-Each step has a "done when". Keep notes per episode; they become the sources page.
+Keep notes as you go. They become the sources page for the episode. Each step has a "done when" so you
+know when to move on.
 
-1. **Lineup and length.** Pick the stories and the parts. Budget about 150 spoken words a minute. Done when: each
-   part has a job (headlines, a debate, a report, the closer) and a length.
-2. **Research.** One fact per line, with an ID, the outlet, the **publication date, and the event date** when the
-   source gives one ("told CBS on Saturday" can be CBS's publish date, not the interview's). Keep exact details.
-   Mark anything that may change before air. Done when: every fact has an ID and a source.
-3. **Plan each part.** Choose a structure from the menu below. Write the driving question in one sentence. Give
-   each part only its own facts, **about a dozen at most**: given twenty, a model recites them all. Done when:
-   one plan per part (`plans/partN.json`).
-4. **Sourcing check.** Count the independent sources for every fact the plans use. Verdict per fact: keep,
-   say as single-source (with the words), drop, or fix. Done when: no single-source fact is left unmarked.
-5. **Draft.** `crosstalk write`, two or three seeds. Thinking off: a reasoning model can spend its whole budget
-   thinking and write nothing. Done when: every part has drafts.
-6. **Edit.** Allowed: cut, reorder, merge or split sentences, write transitions, apply the ear rules, move a
-   trailing credit to the front, and sharpen a host's line when the new words keep their meaning. Not allowed:
-   new facts, new opinions, a changed side, or a host's line written from nothing. **Check every untagged
-   sentence**: it's either an opinion or an invention. In our trials, tagged sentences stayed close to their
-   facts, and nearly every invention sat in an untagged connecting line. `examples/episode/EDIT-NOTES.md` is a
-   worked example.
-7. **Fact check.** Every factual sentence against its tagged fact; quotes word for word; time words right for the
-   air date ("Sunday" on a Sunday show means today). Done when: no untagged factual sentence.
-8. **Second opinion.** The facts and the script to another model (prompt below). Check each finding against the
-   source; keep or reject it, and write down why. Done when: every finding has a verdict.
-9. **Record.** `crosstalk render`. Listen to every flagged line. Done when: no unexplained flag.
-10. **Re-check before air.** Look at the moving facts a few hours before air and again just before. If one moved,
-    fix the line, record the part again, and upload again.
-11. **Air.** `crosstalk air upload`, then the runner (see the README).
-12. **After air.** Publish the transcript and the sources: what each source was used for, and any single-source fact.
-13. **Corrections.** See below.
+1. Pick the stories and decide how to divide up the show. Give each part a job (headlines, a debate,
+   a report, the closer) and work out how long it'll run. Allow about 150 spoken words a minute.
+
+2. As you research, put one fact on each line of the sheet. Give it an ID and record the outlet and
+   publication date. When the source gives a date for the event, record that separately. In "told CBS on
+   Saturday", Saturday can be the day CBS published the story even if the interview took place earlier.
+   Keep the details exact and mark anything that might change before air. Every fact needs an ID and a
+   source before you move on.
+
+3. Choose a structure from the menu below for each part and write its driving question in one sentence.
+   Give the part only the facts it needs, about a dozen at most. Give a model twenty and it'll recite
+   all twenty. Save one plan per part (`plans/partN.json`).
+
+4. Count the independent sources for every fact you've used in the plans. Decide which facts to keep,
+   which to drop and which need fixing. If you're going to use a single-source fact, mark it and write
+   out the words you'll use on air. Check that you haven't left any single-source facts unmarked.
+
+5. Run `crosstalk write` with two or three seeds to get drafts for every part. Turn thinking off.
+   A reasoning model can spend its whole budget thinking and never write a word.
+
+6. Edit the drafts for the ear. You can cut or move things around, merge or split sentences and write
+   transitions. Move a credit at the end of a sentence up front. If you can sharpen a host's line and
+   keep the meaning, go ahead. Don't write a host's line from scratch, change the side they're arguing
+   or introduce a new fact or opinion.
+
+   Check every untagged sentence. It's either an opinion or something the writer made up. In our trials
+   the tagged sentences stayed close to the facts. Nearly every invention turned up in an untagged line
+   the writer put in to connect one thought to the next. There's a worked example in
+   `examples/episode/EDIT-NOTES.md`.
+
+7. Check every factual sentence against the fact it names in its tag. Check quotes word for word.
+   Read the time references with the air date in mind ("Sunday" on a Sunday show means today).
+   By the end of this pass every factual sentence should have a tag.
+
+8. Send the facts and the script to another model for a second opinion. We use the prompt below.
+   Check each finding against the source and write down whether you accepted or rejected it and why.
+   Do that for every finding.
+
+9. Record the show with `crosstalk render`. Listen to every flagged line until you can account for
+   every flag.
+
+10. A few hours before air, check the facts you marked as likely to change. Check again just before
+    air. If anything has changed, fix the line and record the part again. You'll need to upload it
+    again too.
+
+11. Run `crosstalk air upload`, then use the runner to put the show on air (see the README).
+
+12. After air, publish the transcript and the sources. Say what you used each source for and point out
+    any fact you had only one source for.
+
+13. Follow the corrections procedure below.
 
 ## Structure menu (after NPR Training)
 
-| Structure | Shape | Fits |
-|---|---|---|
-| Driving question | one question the listener wants answered; each part answers some of it | most stories; pairs with any below |
-| Problem, solution, complication, future | the classic news feature | a decision with consequences |
-| Person, expert, back to the person | open on a real person, step out to the record, return | human stakes |
-| Camp by camp | one side, the other side, the collision | a dispute with clear sides |
-| Before, event, after | what's at stake, what happened, what changed | scheduled events, rulings |
-| Detective | why is this odd thing happening; go inside; explain | odd or local-colour stories |
+A driving question works for most stories and fits with any of the structures below. Pick one question
+the listener wants answered and let each part of the story answer some of it.
 
-Long shows: signpost, and **re-introduce people** for listeners who join late. Re-introducing a person is
-good; repeating a fact is not.
+- For a decision with consequences, the classic news feature follows the problem through the proposed
+  solution. What complicates it? What happens next?
+- When you want listeners to hear what's at stake for someone, open on a real person. Bring in an expert
+  to go over the record, then come back to the person you started with.
+- If the sides in a dispute are clear, take it camp by camp. Let listeners hear each side's case before
+  you get to where the two collide.
+- For a scheduled event or a ruling, start with what was at stake beforehand. Tell listeners what
+  happened and what's changed since.
+- An odd story or a bit of local colour can work as a detective story. Ask why this odd thing is
+  happening, then take listeners inside and explain it.
+
+On a long show, let listeners know where they are in the story as you go. Some will have tuned in late,
+so introduce people again. You can do that without repeating the facts.
 
 ## Ear rules
 
-`crosstalk write` puts these in every request. The edit enforces them.
+`crosstalk write` includes these rules in every request. We go over them again in the edit.
 
-- One idea per sentence. Subject close to its verb. No tucked-in clauses.
-- Say who's speaking before a quote, never after.
-- Few numbers; never make the listener do maths. Round where honest.
-- Hook, then unfold. Don't open with who, what, when and where in one breath.
-- If the host wouldn't say it that way, don't write it that way.
-- Signpost: where we are, where we're going, why keep listening.
-- No phrase or image twice; at most one personal story per part.
-- Numbers, dates and units in words; acronyms spaced for the voice ("E P A").
-- Nothing in the script that isn't meant to be said. A pacing note in a prompt is a line waiting to be read
-  aloud: our hosts once announced when the vocals would start.
+Give the listener a reason to be interested before you get into the details. If you're trying to fit
+who, what, when and where into the opening breath, spread them out. As the story unfolds, let listeners
+know where you've got to and why they'll want to stay for what's coming up.
+
+Stick to one idea per sentence. Keep the subject close to its verb and leave out tucked-in clauses.
+Would the host say it that way? If they wouldn't, rewrite it.
+
+Say who's speaking before you read the quote. By the time you get to the end of it, the listener should
+already know whose words they've been hearing.
+
+Go easy on the numbers. Round them where you honestly can and do the maths for the listener. Write out
+numbers, dates and units in words. Space out acronyms for the voice ("E P A").
+
+Use a phrase or an image once. Allow at most one personal story per part.
+
+Keep anything you don't want said aloud out of the script. Even a pacing note in a prompt can get read
+on air. Our hosts once announced when the vocals would start.
 
 ## Attribution
 
-- Name a source out loud only for a quote, a disputed claim, expert advice or a contested number.
-- Everything else goes on the sources page.
-- A source line at the top or the close of the show: "Today's show draws on reporting from [outlets, big and
-  small] and on public records from [agencies], among others. Every source is listed on our website: [address,
-  spelled the way the voice says it]." Listen to how the voice says your web address; spell it for the voice if
-  you need to (see `docs/REFERENCE.md`, respelling).
+Name the source out loud when you're quoting someone or giving expert advice. Do the same for a disputed
+claim or a contested number. Everything else goes on the sources page.
+
+At the top or the close of the show, include a line like this.
+
+"Today's show draws on reporting from [outlets, big and small] and on public records from [agencies],
+among others. Every source is listed on our website: [address, spelled the way the voice says it]."
+
+Listen to how the voice reads your web address. You may need to spell it for the voice (see
+`docs/REFERENCE.md`, respelling).
 
 ## The second opinion
 
-Give it the facts and the script only, never anything about your station or systems. Read-only. Our prompt:
+Give the reviewer read-only access to the facts and the script. Leave out anything about your station or
+systems. Here's the prompt we use.
 
 > You are a peer reviewer at a small radio station. Below are a fact sheet with IDs and a radio script whose
 > factual sentences carry those IDs in brackets. Do NOT rewrite the script. Report findings only:
@@ -118,36 +178,44 @@ Give it the facts and the script only, never anything about your station or syst
 > C) LISTENABILITY: the top five problems for a listener hearing it once.
 > Be specific and terse.
 
-Expect a mix of real catches, fair points that don't apply, and confident mistakes. That's why every finding
-is checked rather than applied.
+We've had real catches from this prompt, along with fair points that didn't apply to the story.
+Sometimes the reviewer is confidently wrong. You have to go back to the source to tell which is which.
 
 ## What we learned about writer models
 
-From a few weeks of running a mid-size open model (Qwen3.6-35B-A3B) as the writer:
+We spent a few weeks using a mid-size open model (Qwen3.6-35B-A3B) as our writer. It writes well and
+can argue a side, though we had to put an instruction in the prompt to stop debate guests giving up
+their side halfway through. We also had to cap a guest's catchphrase at once a show. Put one in the
+character note and it'll turn up in every turn.
 
-- It writes well and holds a side. It can't reliably track which outlet said what; the fact tags make the audit possible.
-- It revises poorly: asked to fix a draft, it copies the draft forward. Write a new draft from the facts instead.
-- Given earlier text, it treats it as a template. Give it a summary of what listeners heard, never the text.
-- Given every fact, it uses every fact. Give it fewer.
-- It drifts back to "it is" and "do not" whatever the rules say. The edit puts the contractions back.
-- Its debate guests give up their side halfway through unless the prompt says not to (it does now).
-- A guest's catchphrase from the character note will appear in every turn unless capped (the prompt caps it at once a show).
+The model loses track of which outlet said what often enough that we need the fact tags to check its
+work. It'll also use every fact you give it, which is why we keep the fact list for each part short.
+
+We had poor luck asking it to fix a draft. It mostly copied the draft we gave it. We get a fresh draft
+by going back to the facts. Earlier parts of the show cause much the same trouble because the model
+takes them as a template. Give it a summary of what listeners have heard and leave out the text.
+
+Whatever we put in the rules, it drifts back to "it is" and "do not". We put the contractions back
+when we edit.
 
 ## Corrections
 
-Ordinary newsroom practice: fix it fast, say it plainly, in the same place the error ran, and never edit quietly.
+Follow ordinary newsroom practice. Fix an error quickly and say plainly what went wrong in the same
+place the error ran. Never make a quiet edit.
 
 | Kind | When | What to do |
 |---|---|---|
-| Correction | a fact that aired was wrong | say so at the top of the next show, before the headlines; a dated note on the episode's page |
-| Clarification | every fact was right, but the way it was put misled | the same |
-| Update | it was right when it aired; the story moved on | on the web page; on air only if the next show covers the story |
-| Retraction | the item should never have run | the same as a correction, as early as possible; decide whether the audio stays up |
+| Correction | A fact that aired was wrong. | Say so at the top of the next show, before the headlines. Put a dated note on the episode's page. |
+| Clarification | Every fact was right, but the wording misled listeners. | Follow the same procedure as for a correction. |
+| Update | The story was right when it aired and has since moved on. | Update the web page. Mention it on air only if the next show covers the story. |
+| Retraction | The item should never have run. | Follow the correction procedure as early as possible. Decide whether the audio stays up. |
 
-Check a reported error with the same two-source rule as any fact. If you can't settle it, say that. On air,
-the anchor reads it plainly and moves on: no banter, no excuses.
+When someone reports an error, check it under the same two-source rule you use for any other fact.
+If you can't settle it, say so. The anchor reads the correction plainly and moves on without banter
+or excuses.
 
 > A correction. On Thursday we said the vote was two hundred twelve to two hundred sixteen. That was wrong: it
 > was two hundred sixteen to two hundred twelve. We're sorry for the error.
 
-Keep the aired audio and add the note above it, rather than swapping in a fixed copy. The archive is the record.
+Keep the audio as it aired so the archive preserves what listeners heard. Put the note above the
+recording and leave the original in place.
