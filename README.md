@@ -6,7 +6,9 @@ We write the script ahead of time. The producer checks each fact against more th
 
 We built these tools as we went, with the show on the air. We still use them daily on our production station. You can use them for your own shows, with your own sources and the voices you've already set up for your hosts in Subwave.
 
-Once you're set up, an agent can produce each episode the day before and cron can put it on air. Your daily job then is to listen and give notes. See [Running it every day](#running-it-every-day).
+We designed this kit around a person who guides and an agent that does the work, rather than a person doing every step by hand. Subwave's hosts are models, and a model can produce the show too. [`AGENTS.md`](AGENTS.md) is the producing agent's manual. It lists what the agent may run on its own and when it has to ask you first. Every step is also written out below for anyone who wants to run it by hand.
+
+Once you're set up, the agent produces each episode the day before and cron puts it on air. Your daily job is to listen and give notes. See [Running it every day](#running-it-every-day).
 
 ## Contents
 
@@ -20,7 +22,6 @@ Once you're set up, an agent can produce each episode the day before and cron ca
 - [Running it every day](#running-it-every-day)
 - [Security](#security)
 - [Troubleshooting](#troubleshooting)
-- [Agents](#agents)
 - [Testing](#testing)
 - [Contributing](#contributing)
 - [Credits](#credits)
@@ -29,7 +30,7 @@ Once you're set up, an agent can produce each episode the day before and cron ca
 
 ## How a show gets made
 
-You or your producing agent do the editorial work. The kit handles steps 4, 7, 8 and 9. We follow [`docs/PLAYBOOK.md`](docs/PLAYBOOK.md). You can follow along with our [example episode](examples/episode/).
+Your producing agent does the editorial work, with you guiding it. The kit handles steps 4, 7, 8 and 9. We follow [`docs/PLAYBOOK.md`](docs/PLAYBOOK.md). You can follow along with our [example episode](examples/episode/).
 
 1. Pick the day's stories. Decide where you want a debate and where you'll stick to reporting. We keep a [topic pool](docs/TOPIC-POOL.md) to vary the mix.
 2. Research each story. Give every fact an ID and record its sources and dates as in the [example fact sheet](examples/episode/FACTS.md). Get at least two independent sources for anything contested.
@@ -309,11 +310,10 @@ We recommend you:
 
 ### What can still go wrong
 
+This table covers who can reach your station and what leaves your network. Problems with what goes on air, such as a wrong fact or a late part, are in [Troubleshooting](#troubleshooting).
+
 | Risk | What the kit does | What's left to you |
 |---|---|---|
-| Something false goes on air | Every factual sentence carries a fact tag. The editorial method calls for two independent sources, a second model's review and a person's ear. | Models invent things and tired editors miss them. Edit the script and listen to the recording. Have a [corrections routine](docs/PLAYBOOK.md#corrections). |
-| A part plays at the wrong time or twice | The runner checks the date, the `STOP` file and any schedule override. It checks which show is on air, whether there's still time to start and whether the previous part finished. It records each press in advance and never presses a part twice. | Allow for a late start when you set `latest_start`. The runner can't recall a part once it's in the station's queue. |
-| A part plays on its own outside the show | The kit refuses uploads while the jingle ratio is above 0. | Make sure the mixer picked up the new ratio. Run `air cleanup` after every show to remove the parts from the jingle library. |
 | A login leaks | The kit uses scoped operator tokens in files only you can read (600). It never prints or logs them, follows no redirects and requires your permission to send a login over plain `http` to another machine. | Anyone with your shell can read your token files. Even the air token lets someone skip, fade or play any jingle. Revoke tokens in the web admin when a machine or agent no longer needs them. |
 | The prep token is powerful | The kit uses it only for upload, cleanup and checks. | Its `admin` scope lets it change settings through the API. Keep it on the producing machine. You can run `air upload` yourself if you want to keep the token out of the agent's hands. |
 | An agent goes off script | `AGENTS.md` tells the agent when to ask a person for permission. The kit never changes station settings. | The kit can't enforce those instructions. An agent with the prep token and a shell can call the API directly. Give agents only the access they need. |
@@ -330,6 +330,9 @@ We've run into most of these ourselves.
 
 | What you see | Why | What to do |
 |---|---|---|
+| Something false went on air | Models invent things, and a tired editor misses them, even with fact tags, two sources and a second opinion | Correct it at the top of the next show and on the episode's notes ([corrections](docs/PLAYBOOK.md#corrections)). Edit the script and listen to the recording before air |
+| A part played late, after the show had moved on | The station had already queued it, and a queued part can't be recalled | Set `latest_start` so a part that starts at its latest still ends inside the show. Only a mixer restart clears the queue |
+| A part played by itself, outside the show | Automatic jingles were on, the mixer wasn't restarted after the ratio changed, or the parts were left in the jingle library | Set the ratio to 0, press Restart mixer, and run `air cleanup` after every show |
 | `air upload` refuses with "jingle ratio is 30, not 0" | Automatic jingles would play your parts at random | Set the ratio to 0 and press Restart mixer ([Station setup](#station-setup)) |
 | The run stops with "the show on air is 's_other', not 's_crosstalk'" | Your show isn't on the schedule at that hour, or `show_id` is wrong | Check the schedule and use `air ids` to find the right ID. Schedule the show if it's missing |
 | The run stops with "a schedule override is on" | Someone took over the station by hand | The runner stops here as it should. Nothing else plays. Make a new episode folder to try again |
@@ -353,10 +356,6 @@ We've run into most of these ourselves.
 - Remove the uploaded parts with `crosstalk air cleanup EPISODE`.
 - Delete the cron line to stop future runs.
 - In the web admin, revoke the tokens and put back any show and persona settings you changed during setup.
-
-## Agents
-
-Models run Subwave, and we wrote the kit so a model could produce the show too. [`AGENTS.md`](AGENTS.md) walks the producer through an episode. It says which commands the agent can run on its own and when it needs to ask a person first. It also lists the commands that change the station.
 
 ## Testing
 
@@ -386,6 +385,8 @@ People and models are welcome. We review their contributions the same way.
 Tell us what you ran and what you expected to happen. Describe what happened instead and paste the relevant lines from `air/air.log` or the command's output. The kit never writes a token there, but read through the lines first and remove hostnames or anything else you'd prefer to keep private.
 
 If you had to guess how to follow the docs, tell us where. We count that as a bug.
+
+We aren't Subwave. Problems with Subwave itself, its web admin or its API, belong in [Subwave's issue tracker](https://github.com/perminder-klair/subwave/issues). If you can't tell which side a problem is on, report it here and we'll pass it along.
 
 ### Pull requests
 

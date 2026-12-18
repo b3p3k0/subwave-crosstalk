@@ -97,7 +97,7 @@ If you're unsure whether something is safe to air, hold it and ask your operator
 
 ## What the kit can't stop
 
-Read "Security" in the README, including what it assumes about the machine and network. The prep token has admin privileges because Subwave has no narrower scope for uploading or deleting jingles, and reading settings and the voice preview are admin-only. The kit uses it only for uploads, cleanup, checks and recording, but with that token and a shell you could change station settings through the API. Leave those changes to your operator.
+Read "Security" in the README, including what it assumes about the machine and network, and "Troubleshooting" for what can go wrong on air. The prep token has admin privileges because Subwave has no narrower scope for uploading or deleting jingles, and reading settings and the voice preview are admin-only. The kit uses it only for uploads, cleanup, checks and recording, but with that token and a shell you could change station settings through the API. Leave those changes to your operator.
 
 The kit has no way to check whether you got permission to upload. You're also responsible for setting a realistic `latest_start` for each part.
 
