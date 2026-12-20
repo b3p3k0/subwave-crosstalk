@@ -23,7 +23,7 @@ EPISODE/
   air/                    output of `air`: jingles.json, air.log, run.lock, STOP (when stopped)
 ```
 
-`air upload` looks for `air/partN.flac` first. If it isn't there, it uses `audio/partN/upload.flac`.
+`air upload` looks for `air/partN.flac` first, then `air/partN.mp3`. If neither is there, it uses `audio/partN/upload.flac` or `upload.mp3`. MP3 parts suit long music blocks that would pass the station's 25 MB upload cap as FLAC.
 It works through N = 1, 2, ... and stops at the first part it can't find.
 
 ## Plans

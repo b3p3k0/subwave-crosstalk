@@ -9,7 +9,7 @@
   python3 -m crosstalk air status EPISODE_DIR
   python3 -m crosstalk air cleanup EPISODE_DIR                      (prep token)
 
-`upload` sends the parts (EPISODE_DIR/air/partN.flac, or audio/partN/upload.flac) to the station as jingles and
+`upload` sends the parts (EPISODE_DIR/air/partN.flac or .mp3, or audio/partN/upload.flac or .mp3) to the station as jingles and
 records them, with the air date, in EPISODE_DIR/air/jingles.json. `run` is one process for the whole show: at
 each part's time it checks that it is still safe to play, asks the station to play the part at the next track
 boundary, and watches until the part has played. Any doubt stops the run, and nothing more is played.
@@ -110,7 +110,8 @@ def parts_of(ep):
     ep = Path(ep).resolve()
     out, n = [], 1
     while True:
-        for cand in (ep / "air" / f"part{n}.flac", ep / "audio" / f"part{n}" / "upload.flac"):
+        for cand in (ep / "air" / f"part{n}.flac", ep / "air" / f"part{n}.mp3",
+                     ep / "audio" / f"part{n}" / "upload.flac", ep / "audio" / f"part{n}" / "upload.mp3"):
             if cand.exists():
                 out.append(cand)
                 break
@@ -240,7 +241,7 @@ def cmd_upload(cfg, a):
     air_date = episode_date(a.episode, a.date)
     parts = parts_of(a.episode)
     if not parts:
-        raise SystemExit("no parts: render first (audio/partN/upload.flac) or put partN.flac in EPISODE/air/")
+        raise SystemExit("no parts: render first (audio/partN/upload.flac) or put partN.flac or partN.mp3 in EPISODE/air/")
     if len(parts) > len(ac["times"]):
         raise SystemExit(f"{len(parts)} parts but only {len(ac['times'])} part_times")
     for p in parts:

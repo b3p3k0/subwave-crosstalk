@@ -260,3 +260,12 @@ def test_dry_run_takes_no_lock_and_does_not_wait(env):
     t0 = time.time()
     assert air.cmd_run(env.cfg, args(env.ep, dry_run=True)) == 0
     assert time.time() - t0 < 5
+
+
+def test_parts_of_accepts_mp3_parts(tmp_path):
+    from crosstalk.air import parts_of
+    (tmp_path / "air").mkdir()
+    (tmp_path / "air" / "part1.mp3").write_bytes(b"x")
+    (tmp_path / "air" / "part2.flac").write_bytes(b"x")
+    (tmp_path / "air" / "part4.mp3").write_bytes(b"x")   # a gap at 3 ends the list
+    assert [p.name for p in parts_of(tmp_path)] == ["part1.mp3", "part2.flac"]
