@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A small client for the Subwave controller API."""
+import time
 from urllib.parse import quote
 
 from . import config, http
@@ -71,10 +72,22 @@ class Subwave:
             raise RuntimeError(f"persona {pid}: no TTS engine set and no station default")
         return engine, tts.get("voice") or "", float(tts.get("gainDb") or 0.0)
 
+    # A render shares the voice engine with the air path; while a live clip renders the preview can answer 502
+    # or 504 once and then recover. Retry those a couple of times before giving the render up.
+    PREVIEW_RETRY_CODES = (0, 502, 503, 504)
+    PREVIEW_RETRIES = 2
+    PREVIEW_RETRY_SLEEP = 8.0
+
     def preview(self, engine, voice, text, extras=None, timeout=300):
         """Render text in an engine + voice the station already has. Returns (bytes, content type)."""
-        return self.request("POST", "/settings/tts/preview",
-                            {"engine": engine, "voice": voice, "text": text, **(extras or {})}, timeout=timeout, raw=True)
+        body = {"engine": engine, "voice": voice, "text": text, **(extras or {})}
+        for attempt in range(self.PREVIEW_RETRIES + 1):
+            try:
+                return self.request("POST", "/settings/tts/preview", body, timeout=timeout, raw=True)
+            except http.HTTPFailure as e:
+                if e.code not in self.PREVIEW_RETRY_CODES or attempt == self.PREVIEW_RETRIES:
+                    raise
+                time.sleep(self.PREVIEW_RETRY_SLEEP)
 
     def jingle_path(self, filename):
         return "/jingles/" + quote(filename, safe="")
