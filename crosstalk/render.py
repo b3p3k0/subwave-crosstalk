@@ -18,6 +18,7 @@ import difflib
 import hashlib
 import json
 import re
+import sys
 import subprocess
 import urllib.request
 import uuid
@@ -73,7 +74,15 @@ def sentences(text, tags):
         if not m or m.group(1) not in tags:
             raise SystemExit(f"paragraph {pi + 1} has no known speaker tag ({', '.join(tags)}): {p[:60]!r}")
         who, body = m.groups()
-        for si, s in enumerate(split_sentences(body)):
+        kept = []
+        for s in split_sentences(body):
+            # An editor's note in square brackets that is a whole sentence ("[fill in Tuesday]") would reach the
+            # voice engine as empty text; leave it out and say so, rather than fail the render.
+            if not re.sub(r"\[[^\]]*\]?", "", s).strip():  # the sentence splitter may eat the closing bracket
+                print(f"render: skipping a bracket-only note in paragraph {pi + 1}: {s[:60]!r}", file=sys.stderr)
+                continue
+            kept.append(s)
+        for si, s in enumerate(kept):
             out.append({"para": pi, "first_in_para": si == 0, "text": s, "who": who})
     return out
 
