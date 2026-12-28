@@ -1,0 +1,545 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""python3 -m crosstalk ui: a small web page for the show, in the style of Subwave's admin.
+
+Standard library only. It listens on a loopback address unless told otherwise, and always asks for a
+password, as Subwave's own admin does: a reverse proxy can make a loopback page reachable from anywhere
+without this process being able to tell. The station tokens stay in this process: the browser never sees them.
+"""
+import argparse
+import hashlib
+import hmac
+import http.server
+import ipaddress
+import json
+import os
+import secrets
+import socket
+import stat
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+from .. import config, http as kit_http
+
+STATIC = Path(__file__).resolve().parent / "static"
+DEFAULT_LISTEN = "127.0.0.1:8740"
+COOKIE = "crosstalk_session"
+SESSION_SECONDS = 12 * 3600
+MAX_BODY = 4096
+MAX_THREADS = 32
+READ_TIMEOUT = 15
+# A reverse proxy adds one of these. Seeing one on a page that has no password means the page is being
+# served to someone who isn't on this machine.
+PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "X-Real-IP")
+TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml",
+         ".txt": "text/plain; charset=utf-8"}
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+       "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+
+
+def version():
+    """The checkout's git description (the kit is run from a clone), or "dev"."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", str(STATIC.parent), "describe", "--always", "--tags"],
+                             capture_output=True, text=True, timeout=5)
+        return out.stdout.strip() or "dev"
+    except (OSError, subprocess.SubprocessError):
+        return "dev"
+
+
+# ---------------------------------------------------------------- listen address and request checks
+
+def parse_listen(text):
+    """'HOST:PORT', '[v6]:PORT' or 'PORT' -> (host, port)."""
+    text = text.strip()
+    if text.isdigit():
+        host, port = "127.0.0.1", text
+    elif text.startswith("["):
+        host, _, port = text[1:].partition("]:")
+    else:
+        host, _, port = text.rpartition(":")
+    if not host or not port.isdigit() or not 0 <= int(port) <= 65535:
+        raise ValueError(f"--listen {text!r}: give HOST:PORT, for example 127.0.0.1:8740 or 192.168.1.20:8740")
+    return host, int(port)
+
+
+def is_loopback(host):
+    """Every loopback address (127.0.0.0/8, ::1, localhost) is this machine only."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def is_wildcard(host):
+    return host in ("0.0.0.0", "::", "")
+
+
+def is_ip_literal(host):
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def split_authority(header):
+    """'host:port' -> (host, port or None), or None when it isn't a plain authority."""
+    if not header or not header.isascii() or any(c in header for c in "/?#@ \t\r\n"):
+        return None
+    try:
+        u = urllib.parse.urlsplit("//" + header)
+        return (u.hostname or "").lower(), u.port
+    except ValueError:
+        return None
+
+
+def host_ok(header, port, loopback, allowed):
+    """The Host header must name this server. A browser tricked by DNS rebinding sends the attacker's name,
+    so names are refused unless given with --allow-host (a proxy's or a tailnet name, any port), or are
+    localhost on a loopback listener. An IP literal can only arrive from a client that connected to that
+    address, so it passes with our port."""
+    a = split_authority(header)
+    if not a or not a[0]:
+        return False
+    name, hport = a
+    if name in allowed:
+        return True
+    if (hport or 80) != port:
+        return False
+    if name == "localhost":
+        return loopback
+    return is_ip_literal(name)
+
+
+def origin_ok(origin, host_header):
+    """A state-changing request must come from a page this server served (same host and port)."""
+    if not origin or origin == "null" or not origin.isascii():
+        return False
+    try:
+        u = urllib.parse.urlsplit(origin)
+    except ValueError:
+        return False
+    return (u.scheme in ("http", "https") and not u.path.strip("/")
+            and u.netloc.lower() == (host_header or "").lower())
+
+
+def clean_for_log(text):
+    return "".join(c if c.isprintable() and c.isascii() else "?" for c in text)[:200]
+
+
+# ---------------------------------------------------------------- password
+
+def hash_password(pw, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    h = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+    return f"scrypt$16384$8$1${salt.hex()}${h.hex()}"
+
+
+def check_password(pw, stored):
+    try:
+        kind, n, r, p, salt, want = stored.strip().split("$")
+        if kind != "scrypt" or int(n) > 2 ** 20:
+            return False
+        h = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p), dklen=32)
+        return hmac.compare_digest(h.hex(), want)
+    except (ValueError, TypeError):
+        return False
+
+
+def password_file(cfg):
+    """[ui] password_file in the config, else ~/.config/crosstalk/ui-password: one password per person,
+    not one per episode folder."""
+    given = cfg.get("ui", {}).get("password_file")
+    if given:
+        return config.path_of(cfg, given)
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "crosstalk"
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return base / "ui-password"
+
+
+def read_password_file(path):
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode):
+        raise config.ConfigError(f"{path} is not a plain file: remove it, then run --reset-password")
+    if st.st_uid != os.getuid():
+        raise config.ConfigError(f"{path} belongs to someone else: remove it, then run --reset-password")
+    if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise config.ConfigError(f"{path} is readable by others: chmod 600 it first")
+    return path.read_text().strip()
+
+
+def new_password(path):
+    """Write a new password's hash atomically (a temp file in the same folder, then rename over the old
+    path; a link at the path is replaced, never followed) and print the password once."""
+    pw = secrets.token_urlsafe(12)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".ui-password-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(hash_password(pw) + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    print(f"crosstalk ui: new password for the web page: {pw}\n"
+          f"  It is shown once. Only its hash is kept, in {path}.\n"
+          f"  A page that is running keeps the old one until it is restarted.", file=sys.stderr)
+
+
+def ensure_password(path):
+    if not os.path.lexists(path):
+        new_password(path)
+    return read_password_file(path)
+
+
+# ---------------------------------------------------------------- the server
+
+class State:
+    def __init__(self, cfg, host, port, need_login, stored_hash, allowed_hosts):
+        self.cfg = cfg
+        self.host, self.port = host, port
+        self.loopback = is_loopback(host)
+        self.need_login = need_login
+        self.stored = stored_hash
+        self.allowed = {h.lower() for h in allowed_hosts}
+        self.sessions = {}            # cookie value -> {"csrf": str, "until": epoch}
+        self.local_csrf = secrets.token_urlsafe(24)
+        self.failures = {}            # client address -> (count, last epoch)
+        self.checking = threading.BoundedSemaphore(2)   # scrypt is slow on purpose: two checks at a time
+        self.lock = threading.Lock()
+        self.version = version()
+        self.plain_lan = not self.loopback   # no TLS here: off this machine, everything travels in the clear
+
+    def new_session(self):
+        token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+        with self.lock:
+            now = time.time()
+            self.sessions = {k: v for k, v in self.sessions.items() if v["until"] > now}
+            self.sessions[token] = {"csrf": csrf, "until": now + SESSION_SECONDS}
+        return token
+
+    def session(self, token):
+        if not token:
+            return None
+        with self.lock:
+            s = self.sessions.get(token)
+            if s and s["until"] > time.time():
+                return s
+            self.sessions.pop(token, None)
+        return None
+
+    def drop(self, token):
+        with self.lock:
+            self.sessions.pop(token, None)
+
+    def try_reserve(self, addr):
+        """Count an attempt before checking it, so parallel guesses can't all slip past. Returns the seconds
+        to wait (0 = go ahead). Entries expire after an hour."""
+        now = time.time()
+        with self.lock:
+            self.failures = {k: v for k, v in self.failures.items() if now - v[1] < 3600}
+            n, last = self.failures.get(addr, (0, 0))
+            wait = max(0, min(2 ** n, 60) - (now - last)) if n >= 3 else 0
+            if not wait:
+                self.failures[addr] = (n + 1, now)
+            return wait
+
+    def cleared(self, addr):
+        with self.lock:
+            self.failures.pop(addr, None)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "crosstalk-ui"
+    sys_version = ""
+    timeout = READ_TIMEOUT
+    st: State = None
+
+    def log_message(self, fmt, *args):  # one short line per request: no headers, no query strings
+        raw = getattr(self, "path", None) or "-"
+        try:
+            path = clean_for_log(urllib.parse.urlsplit(raw).path)
+        except ValueError:
+            path = "?"
+        code = args[1] if len(args) > 1 else ""
+        sys.stderr.write(f"crosstalk ui: {self.address_string()} {clean_for_log(str(getattr(self, 'command', None) or '-'))} "
+                         f"{path} {clean_for_log(str(code))}\n")
+
+    # -- helpers
+
+    def _headers(self, code, ctype, length, extra=None, cache=False):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "max-age=3600" if cache else "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def _send(self, code, body, ctype="application/json", extra=None, cache=False):
+        if isinstance(body, bytes):
+            data = body
+        elif ctype == "application/json":
+            data, ctype = json.dumps(body).encode(), "application/json; charset=utf-8"
+        else:
+            data = body.encode()
+        self._headers(code, ctype, len(data), extra, cache)
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _error(self, code, message):
+        self._send(code, {"error": message})
+
+    def _cookie(self):
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE:
+                return v
+        return None
+
+    def _set_cookie(self, value, max_age):
+        # Secure when the page was reached over https (a TLS proxy in front): the browser's Origin says so.
+        secure = "; Secure" if (self.headers.get("Origin") or "").startswith("https://") else ""
+        return {"Set-Cookie": f"{COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict{secure}"}
+
+    def _signed_in(self):
+        if not self.st.need_login:
+            return {"csrf": self.st.local_csrf}
+        return self.st.session(self._cookie())
+
+    def _body(self):
+        if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length") or []) > 1:
+            raise ValueError("only one plain Content-Length is accepted")
+        raw_len = (self.headers.get("Content-Length") or "0").strip()
+        if not raw_len.isdigit() or int(raw_len) > MAX_BODY:
+            raise ValueError("bad length")
+        n = int(raw_len)
+        raw = self.rfile.read(n) if n else b""
+        if len(raw) != n:
+            raise ValueError("short body")
+        body = json.loads(raw) if raw else {}
+        if not isinstance(body, dict):
+            raise ValueError("not an object")
+        return body
+
+    def _guard(self):
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1 or not host_ok(hosts[0], self.st.port, self.st.loopback, self.st.allowed):
+            self._send(421, "This address is not one this page answers on.\n", "text/plain; charset=utf-8")
+            return False
+        return True
+
+    def _plain_http(self):
+        """True when this request reached us from another machine over plain http, as far as we can tell:
+        the listen address isn't loopback, or a proxy forwarded it without saying it was https."""
+        if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https":
+            return False
+        if any(self.headers.get(h) for h in PROXY_HEADERS):
+            return True
+        a = split_authority(self.headers.get("Host") or "")
+        return self.st.plain_lan or bool(a and a[0] in self.st.allowed)
+
+    def _path(self):
+        try:
+            return urllib.parse.urlsplit(self.path).path
+        except ValueError:
+            return None
+
+    # -- routes
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        if not self._guard():
+            return
+        path = self._path()
+        if path is None:
+            return self._error(400, "could not read the request")
+        if path == "/":
+            return self._static("index.html" if self._signed_in() else "signin.html")
+        if path.startswith("/static/"):
+            name = path[len("/static/"):]
+            if name.endswith(".html"):          # the pages are served at / only, after the sign-in check
+                return self._error(404, "not found")
+            return self._static(name, cache=True)
+        if path == "/api/ui/session":
+            s = self._signed_in()
+            out = {"signedIn": bool(s), "needLogin": self.st.need_login, "plainLan": self._plain_http(),
+                   "station": self.st.cfg.get("station", {}).get("name") or ""}
+            if s:
+                out.update(csrf=s["csrf"], version=self.st.version,
+                           show=self.st.cfg.get("show", {}).get("name") or "", stationAdmin=self._station_admin())
+            return self._send(200, out)
+        if path == "/api/ui/station":
+            return self._station()
+        return self._error(404, "not found")
+
+    def do_POST(self):
+        if not self._guard():
+            return
+        if not origin_ok(self.headers.get("Origin"), self.headers.get("Host")):
+            return self._error(403, "this request did not come from this page")
+        path = self._path()
+        try:
+            body = self._body()
+        except (ValueError, UnicodeDecodeError, OSError):
+            return self._error(400, "could not read the request")
+        if path == "/api/ui/signin":
+            return self._signin(body)
+        s = self._signed_in()
+        if not s:
+            return self._error(401, "signed out")
+        sent = (self.headers.get("X-Crosstalk-Csrf") or "").encode("utf-8", "replace")
+        if not hmac.compare_digest(sent, s["csrf"].encode()):
+            return self._error(403, "this page is out of date: reload it")
+        if path == "/api/ui/signout":
+            self.st.drop(self._cookie())
+            return self._send(200, {"ok": True}, extra=self._set_cookie("", 0))
+        return self._error(404, "not found")
+
+    def _signin(self, body):
+        if not self.st.need_login:
+            return self._send(200, {"ok": True})
+        addr = self.client_address[0]
+        wait = self.st.try_reserve(addr)
+        if wait:
+            return self._error(429, f"Too many tries. Wait {int(wait) + 1} seconds.")
+        with self.st.checking:
+            good = check_password(str(body.get("password") or ""), self.st.stored)
+        if not good:
+            time.sleep(0.5)
+            return self._error(401, "That password isn't right.")
+        self.st.cleared(addr)
+        return self._send(200, {"ok": True}, extra=self._set_cookie(self.st.new_session(), SESSION_SECONDS))
+
+    def _station_admin(self):
+        """Subwave's own admin, beside its API: http://host:port/api -> http://host:port/admin.
+        Any user:password in the configured URL is dropped."""
+        try:
+            u = urllib.parse.urlsplit(self.st.cfg["station"]["api"])
+            netloc, port = u.hostname or "", u.port
+        except (ValueError, KeyError, TypeError):
+            return None
+        if ":" in netloc:
+            netloc = f"[{netloc}]"
+        if port:
+            netloc += f":{port}"
+        base = u.path.rstrip("/")
+        base = base[:-4] if base.endswith("/api") else base
+        return urllib.parse.urlunsplit((u.scheme, netloc, base + "/admin", "", ""))
+
+    def _station(self):
+        """Public reads only (no token): on air, now playing, the show on air, the station's clock."""
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        api = self.st.cfg["station"]["api"].rstrip("/")
+        out = {"reachable": False, "localMs": int(time.time() * 1000)}
+        try:
+            health = kit_http.call_json("GET", api + "/health", timeout=8) or {}
+            np = kit_http.call_json("GET", api + "/now-playing", timeout=8) or {}
+        except (kit_http.HTTPFailure, ValueError, OSError):
+            out["error"] = "Can't reach the controller"
+            return self._send(200, out)
+        out["reachable"] = True
+        out["health"] = {"status": health.get("status")}
+        track = np.get("nowPlaying") or {}
+        ctx = np.get("context") or {}
+        top, inner = np.get("activeShow") or {}, ctx.get("activeShow") or {}
+        out["nowPlaying"] = {"title": track.get("title"), "artist": track.get("artist")}
+        # The show's id is only in context.activeShow (the read the air runner uses); the top-level copy
+        # carries the host's name.
+        out["show"] = {"id": inner.get("id"), "name": inner.get("name") or top.get("name"),
+                       "host": (top.get("persona") or inner.get("persona") or {}).get("name")}
+        out["stationAt"] = ctx.get("at")
+        out["streamOnline"] = bool(np.get("streamOnline"))
+        out["listeners"] = (np.get("listeners") or {}).get("current")
+        out["configuredShow"] = self.st.cfg.get("show", {}).get("show_id")
+        return self._send(200, out)
+
+    def _static(self, name, cache=False):
+        p = (STATIC / name).resolve()
+        if STATIC not in p.parents or not p.is_file() or p.suffix not in TYPES:
+            return self._error(404, "not found")
+        return self._send(200, p.read_bytes(), TYPES[p.suffix], cache=cache)
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, host, port, handler):
+        self.address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        self._slots = threading.BoundedSemaphore(MAX_THREADS)
+        super().__init__((host, port), handler)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(timeout=5):     # too busy: drop the connection rather than pile up threads
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+def make_server(cfg, host, port, allowed_hosts=()):
+    stored = ensure_password(password_file(cfg))
+    st = State(cfg, host, port, True, stored, allowed_hosts)
+    handler = type("BoundHandler", (Handler,), {"st": st})
+    srv = Server(host, port, handler)
+    st.port = srv.server_address[1]          # the real port, when 0 asked for any free one
+    return srv, st
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="crosstalk ui", description="Serve the show's web page.")
+    ap.add_argument("--listen", default=DEFAULT_LISTEN,
+                    help=f"HOST:PORT (default {DEFAULT_LISTEN}); 0.0.0.0:PORT for every address of this machine")
+    ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                    help="a host name the page may be reached by (a tailnet name, a proxy's name); repeatable")
+    ap.add_argument("--reset-password", action="store_true", help="make and print a new password, then exit")
+    ap.add_argument("--config")
+    a = ap.parse_args(argv)
+    cfg = config.load(a.config)
+    if a.reset_password:
+        new_password(password_file(cfg))
+        return 0
+    host, port = parse_listen(a.listen)
+    srv, st = make_server(cfg, host, port, a.allow_host)
+    if is_wildcard(host):
+        print(f"crosstalk ui: listening on every address of this machine, port {st.port}: open "
+              f"http://<this machine's address>:{st.port}/", file=sys.stderr)
+    else:
+        shown = f"[{host}]" if ":" in host else host
+        print(f"crosstalk ui: open http://{shown}:{st.port}/", file=sys.stderr)
+    if st.plain_lan:
+        print("crosstalk ui: this address is reachable from other machines over plain http: the password and the\n"
+              "  page cross the network unencrypted. On a shared network, put the page behind a tailnet or a\n"
+              "  reverse proxy with TLS.", file=sys.stderr)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0

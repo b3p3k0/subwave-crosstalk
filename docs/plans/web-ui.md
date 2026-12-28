@@ -15,7 +15,8 @@ and a stop button. Subwave has a full web admin, and the kit should feel like a 
 | Who it is for | A person watching and steering a show that an agent (or a producer at the command line) makes. It is not a second way to produce a show from start to finish |
 | First slice | The air board |
 | Look | As close to Subwave's admin as we can get: its tokens, components and wording |
-| Where it listens | `127.0.0.1` by default. A tailnet or plain LAN address by flag |
+| Where it listens | A loopback address (`127.0.0.1`) by default. A tailnet or plain LAN address by flag |
+| Name in the nav | "Crosstalk" |
 
 ## Shape
 
@@ -73,19 +74,29 @@ timer or cron), editing anything.
 The kit's README promises it "opens no listening ports". The UI breaks that promise, so the README's
 security table gets a row, and the UI is off unless started.
 
-- **Local by default.** On `127.0.0.1` there is no login: anyone with a shell there can already read the
-  token files.
-- **Any other address needs a login.** The first run makes a random password, stores a hash in a file
-  only the user can read (600), and prints it once. Sessions use an HttpOnly cookie.
+- **A password, always.** The first start makes a random password, stores only its hash in
+  `~/.config/crosstalk/ui-password` (600), and prints it once. Sessions use an HttpOnly, SameSite=Strict
+  cookie (Secure behind https). The plan first exempted loopback; review showed a reverse proxy on the
+  same machine (nginx's default forwards neither the outside Host nor any forwarding header) could make a
+  loopback page public without the server being able to tell. Subwave's own admin always asks, too.
 - **Plain LAN warns.** On a LAN address without TLS, the password and the page cross the network in the
   clear. The UI says so at start-up and on the page. We recommend a tailnet (encrypted), or a reverse
   proxy with TLS. We don't refuse to run, because many stations live on a plain LAN.
-- **Requests are checked.** The `Host` header must match the listen address, which blocks DNS rebinding
-  against the local port. The `Origin` header must match on every POST, which blocks cross-site requests.
+- **Requests are checked.** One `Host` header, naming an IP literal with our port, `localhost` on a loopback
+  listener, or a name given with `--allow-host` (any port, for a proxy). That blocks DNS rebinding. The `Origin` header must match on every POST, which blocks cross-site requests.
   Actions also need a per-session token.
 - **Tokens never reach the browser.** The server holds them and makes the station calls itself.
 - **No new powers.** The board uses the air token for reads. The prep token is only used by `upload` and
   `clean up`, through the same commands as today.
+
+Known limits, accepted (U1 review): behind a proxy every user shares one sign-in throttle; two first
+starts at the same moment could each print a password (the second wins); IPv6 dual-stack on a wildcard
+listen follows the platform's default; a client that drips its request slowly holds one of 32 threads;
+`--reset-password` replaces whatever is at the password path (by design: it is the way out of a bad file);
+a name given with `--allow-host` passes on any port and either scheme (a proxy decides those); a Host with
+no port counts as port 80; a proxy on
+this machine that forwards no headers at all leaves the plain-http warning off. The page's JavaScript has
+no automated tests; it is checked in a browser.
 
 ## Cards (one at a time, reviewed before the next)
 
@@ -105,6 +116,4 @@ script view with fact tags · cast and voices · config check · pairing through
 
 ## Open
 
-1. A name for the page in the nav. Subwave calls its console "Dash". Candidates: "On Air", "Board",
-   "Crosstalk".
-2. Whether the station's theme can be read with the air token (checked in U1).
+1. Whether the station's theme can be read with the air token (moved to U2, which reads the station anyway).

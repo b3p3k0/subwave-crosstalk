@@ -11,6 +11,7 @@ USAGE = """usage: python3 -m crosstalk COMMAND ...
   render SCRIPT.txt OUTDIR      record a script in the hosts' voices and master it
   air COMMAND EPISODE_DIR       check | upload | run | stop | status | cleanup (see docs/REFERENCE.md)
   sources EPISODE_DIR OUTDIR    transcript, joined recording and the facts each part used
+  ui [--listen HOST:PORT]       serve the show's web page (127.0.0.1:8740; other addresses ask for a password)
 
 Every command takes --config PATH (default ./crosstalk.toml, or $CROSSTALK_CONFIG)."""
 
@@ -34,6 +35,8 @@ def main():
         from .air import main as run
     elif cmd == "sources":
         from .sources import main as run
+    elif cmd == "ui":
+        from .ui import main as run
     else:
         print(USAGE)
         return 2

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Crosstalk · admin</title>
+<link rel="stylesheet" href="/static/subwave.css">
+<link rel="stylesheet" href="/static/kit.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="shell admin-root">
+  <aside class="rail admin-booth-rail" aria-label="Navigation">
+    <div class="rail-head">
+      <div>
+        <div class="name" data-bind="station">Crosstalk</div>
+        <div class="sub">crosstalk · admin</div>
+      </div>
+    </div>
+    <nav class="nav-group" aria-label="Monitor">
+      <div class="nav-label">Monitor</div>
+      <a class="nav-item active" href="/" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
+        <span class="label">Crosstalk</span>
+        <span class="pill" data-bind="livePill" hidden>live</span>
+      </a>
+    </nav>
+    <div class="rail-foot">
+      <a class="nav-item" data-bind="stationAdmin" href="#" target="_blank" rel="noopener noreferrer" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+        <span class="label">Station admin</span>
+      </a>
+      <button class="nav-item" type="button" data-action="signout">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+        <span class="label">Sign out</span>
+      </button>
+      <div class="rail-ver"><b>CROSSTALK</b><span data-bind="version"></span></div>
+    </div>
+  </aside>
+
+  <div class="inset">
+    <header class="topbar admin-booth-bar">
+      <div class="crumbs"><span class="sec">Monitor</span><span class="sec">/</span><span class="page">Crosstalk</span></div>
+      <div class="right">
+        <span data-bind="clock" class="mono" title="the station's clock">—</span>
+        <span class="sep"></span>
+        <span data-bind="showOnAir">connecting…</span>
+        <span class="sep"></span>
+        <span class="bead" data-bind="bead" role="img" aria-label="off air" title="off air"></span>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="alert warn" data-bind="plainLan" hidden>
+        <b>Unencrypted.</b> This page is open to other machines over plain http, so your password and everything
+        on it cross the network as readable text. Use it on a network you trust, or put it behind a tailnet or a
+        reverse proxy with TLS.
+      </div>
+
+      <section class="card masthead">
+        <div>
+          <h2 data-bind="showName">Crosstalk</h2>
+          <p class="lede">The show's parts on their way to air: what is uploaded, what gets pressed next, and what has played.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="np">
+          <div data-bind="np"><div class="none">connecting…</div></div>
+        </div>
+        <div class="hs-strip cols-4">
+          <div class="hs-cell">
+            <div class="hs-head"><div class="hs-lbl"><span class="idx">01</span>Listeners</div></div>
+            <div class="hs-read"><span class="hs-v" data-bind="listeners">—</span><span class="hs-u">now</span></div>
+          </div>
+          <div class="hs-cell">
+            <div class="hs-head"><div class="hs-lbl"><span class="idx">02</span>Show</div><div class="hs-sub">on air</div></div>
+            <div class="hs-read"><span class="hs-x" data-bind="showCell">—</span></div>
+          </div>
+          <div class="hs-cell">
+            <div class="hs-head"><div class="hs-lbl"><span class="idx">03</span>Clock</div><div class="hs-sub">station vs here</div></div>
+            <div class="hs-read" data-bind="skewRead"><span class="hs-v" data-bind="skew">—</span><span class="hs-u">s</span></div>
+          </div>
+          <div class="hs-cell hs-lamp">
+            <div class="hs-head"><div class="hs-lbl"><span class="idx">04</span>On&nbsp;Air</div><div class="hs-sub">stream</div></div>
+            <div class="hs-lampbody">
+              <div class="hs-bulb" data-bind="bulb"><span class="hs-ring"></span><span class="hs-core"></span></div>
+              <div class="hs-lampmeta"><div class="hs-state hs-off" data-bind="state">…</div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span class="title">Parts</span><span class="sub">the air board</span></div>
+        <div class="empty">
+          <div class="t">Nothing here yet</div>
+          <div class="d">The parts, their press times and the runner come next.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<div class="toasts" aria-live="polite"></div>
+</body>
+</html>

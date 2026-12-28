@@ -1,0 +1,17 @@
+Third-party material in this repository
+
+The kit itself is GPL-3.0-or-later (LICENSE). The web page under crosstalk/ui/ includes:
+
+1. Subwave (https://github.com/perminder-klair/subwave), MIT License, Copyright (c) 2026 Parminder Klair.
+   crosstalk/ui/static/subwave.css is copied unchanged from Subwave's web/app/globals.css (v1.40.0),
+   apart from a header and section markers. crosstalk/ui/static/kit.css and the page markup translate
+   Subwave's admin components (Tailwind classes) into plain CSS and HTML, and reuse Subwave's interface
+   wording. Licence: licenses/SUBWAVE-MIT.txt.
+
+2. Fonts: Plus Jakarta Sans, Fraunces and JetBrains Mono, Latin subsets as served by Google Fonts
+   (crosstalk/ui/static/fonts/). SIL Open Font License 1.1. Licence and copyright lines:
+   licenses/OFL-1.1.txt.
+
+3. Icons: three Lucide icons (radio, external-link, log-out), inlined as SVG in
+   crosstalk/ui/static/index.html. ISC License (Lucide Icons and Contributors); these three derive from
+   Feather, MIT License (Cole Bemis). Licence: licenses/LUCIDE.txt.

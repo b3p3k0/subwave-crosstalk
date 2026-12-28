@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Crosstalk · sign in</title>
+<link rel="stylesheet" href="/static/subwave.css">
+<link rel="stylesheet" href="/static/kit.css">
+<script src="/static/signin.js" defer></script>
+</head>
+<body class="admin-root">
+<main class="signin-page">
+  <div class="signin">
+    <div class="head">
+      <h1 data-bind="station">Crosstalk</h1>
+      <p class="onair">crosstalk · admin</p>
+    </div>
+    <div class="alert warn" data-bind="plainLan" hidden>
+      <b>Unencrypted.</b> This page travels over plain http, so the password you type here crosses the network as
+      readable text. Use it on a network you trust, or reach it through a tailnet or a reverse proxy with TLS.
+    </div>
+    <form class="form" data-bind="form" method="post" action="/api/ui/signin" novalidate>
+      <div class="bar"><h2 class="v3-eyebrow eyebrow">Crosstalk sign-in</h2></div>
+      <div class="fields">
+        <div class="field">
+          <label for="pw">Password</label>
+          <div class="input-wrap">
+            <input class="input" id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
+            <button class="reveal" type="button" data-action="reveal">Show<span class="sr-only"> password</span></button>
+          </div>
+          <p class="field-error" role="alert" data-bind="error" hidden></p>
+        </div>
+        <button class="btn solid lg block" type="submit" data-bind="submit" disabled>Sign in</button>
+        <p class="field-desc">The password was printed once, in the terminal, the first time this page was started.
+          Lost it? On the machine that serves this page, run <code>python3 -m crosstalk ui --reset-password</code>,
+          then restart the page.</p>
+      </div>
+    </form>
+  </div>
+</main>
+</body>
+</html>

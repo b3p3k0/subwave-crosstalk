@@ -1,0 +1,874 @@
+/* Copied from Subwave's web admin (web/app/globals.css, v1.40.0), unchanged except for this header and the
+   section markers. Subwave is MIT-licensed, Copyright (c) 2026 Parminder Klair; see NOTICE in this repo.
+   The kit's own rules live in kit.css, which loads after this file. */
+
+/* --- globals.css lines 99-274 --- */
+:root {
+    --bg: #f3efe6;
+    --ink: #161412;
+    --muted: #6d675e; /* ~5.6:1 on the cream — raised from #7a736a (~4.6:1) */
+    --accent: oklch(0.62 0.22 25); /* ~ #d94b2a hot vermilion */
+    --soft-border: rgba(0, 0, 0, 0.08);
+    --separator-soft: rgba(0, 0, 0, 0.08);
+    --separator-strong: rgba(0, 0, 0, 0.1);
+    --overlay: rgba(0, 0, 0, 0.05);
+    --scrollbar: rgba(22, 20, 18, 0.25);
+    --scrollbar-hover: rgba(22, 20, 18, 0.5);
+    --drawer-shadow: -30px 0 60px -20px rgba(0, 0, 0, 0.15);
+    --grain-alpha: 0.4;
+    --grain-blend: multiply;
+    color-scheme: light;
+
+    /* shadcn/ui token bridge onto the palette above. --bg/--ink/--muted/--overlay
+     already flip in dark mode, so these inherit the flip and need no dark-mode
+     redeclaration. Radius is pinned to 0. */
+    --background: var(--bg);
+    --foreground: var(--ink);
+    --card: var(--surface);
+    --card-foreground: var(--ink);
+    --popover: var(--surface);
+    --popover-foreground: var(--ink);
+    --primary: var(--accent);
+    --primary-foreground: #fff;
+    --secondary: var(--overlay);
+    --secondary-foreground: var(--ink);
+    --muted-foreground: var(--muted);
+    --accent-color: var(--overlay);
+    --accent-foreground: var(--ink);
+    --destructive: #c5302a;
+    --destructive-foreground: #fff;
+    --border: var(--ink);
+    --input: var(--ink);
+    --ring: var(--accent);
+    --radius: 0px;
+    /* hover wash — at :root so shadcn Button hover works app-wide, not just
+     inside .admin-root (which re-declares it identically below). */
+    --ink-soft: color-mix(in oklab, var(--ink) 6%, transparent);
+    /* form-field fill — off --bg so inputs read as inset against their card.
+     Auto-flips, because both --bg and --ink flip in dark mode. */
+    --field: color-mix(in oklab, var(--bg) 92%, var(--ink));
+
+    /* Theme-foundation derived tokens. A theme that omits these inherits a value
+     mixed from its own --bg / --ink / --accent; all are mode-agnostic, mixing
+     toward --bg / --ink, so no dark-block redeclaration is needed. A theme can
+     override any of them via its token map. */
+    --surface: color-mix(in oklab, var(--bg) 93%, var(--ink));
+    --surface-border: var(--soft-border);
+    --ink-faint: color-mix(in oklab, var(--ink) 45%, var(--bg));
+    --line: color-mix(in oklab, var(--ink) 70%, var(--bg));
+    --accent-2: var(--accent);
+    --accent-soft: color-mix(in oklab, var(--accent) 14%, var(--bg));
+    /* Admin surface + sidebar tokens live at :root, not .admin-root, so the
+       @theme `--color-sidebar` bridge (which resolves var(--sidebar) at :root)
+       gets a real value, and so the sidebar's mobile drawer resolves its fills
+       even though Radix portals it to <body>, outside .admin-root. */
+    --card-bg: var(--surface);
+    /* Header and footer bars (dialog and card heads, table heads, save bars):
+       one step of ink off the surface they sit on, so a bar reads as chrome and
+       not as content. Mixed from --surface, which is what a card's body is, so
+       it lifts in dark themes and shades in light ones. Opaque, because sticky
+       bars have rows scrolling under them. */
+    --bar-bg: color-mix(in oklab, var(--surface) 90%, var(--ink));
+    --page-bg: color-mix(in oklab, var(--bg) 90%, var(--ink));
+    /* The sidebar rail sits ~6% darker than the admin page. "Darker" flips
+       direction per mode: toward --ink in light, toward black in the dark
+       overrides below (where --ink is light and mixing toward it would lighten). */
+    --sidebar: color-mix(in oklab, var(--page-bg), var(--ink) 6%);
+    --sidebar-foreground: var(--ink);
+    --sidebar-primary: var(--ink);
+    --sidebar-primary-foreground: var(--bg);
+    --sidebar-accent: color-mix(in oklab, var(--card-bg) 90%, var(--ink));
+    --sidebar-accent-foreground: var(--ink);
+    --sidebar-border: var(--line);
+    --sidebar-ring: var(--accent);
+    /* Booth glass: the admin rail and top bar are smoked studio glass
+       (`.admin-booth` in the ADMIN block). Smoke darkens like
+       --sidebar does: toward --ink here, toward black in the dark overrides.
+       The fills turn opaque wherever backdrop-filter is stripped (html.lite,
+       reduced motion), or text would show through an unblurred pane. */
+    --booth-smoke: var(--ink);
+    --booth-sheen: rgba(255, 255, 255, 0.55);
+    --booth-fill: color-mix(in oklab, var(--sidebar) 52%, transparent);
+    --booth-tile: color-mix(in oklab, var(--card-bg) 22%, transparent);
+    --booth-edge: color-mix(in oklab, var(--ink) 28%, transparent);
+    --booth-blur: var(--glass-frost);
+    /* Glass, one material for every pane that blurs the page (the booth, the
+       listener drawer, the classic top bar, the Observatory's controls): two
+       depths of frost and a two-sided rim. Real glass catches light on the edge
+       that faces it and darkens on the one that faces away, so a pane lights
+       its top edge (--glass-rim-light) and shades its bottom one
+       (--glass-rim-shade) rather than drawing one flat line. Both rims follow
+       the booth's sheen and smoke, so dark themes get a fainter light edge and
+       a deeper shade. The opaque fallbacks below (reduced motion, html.lite, no
+       backdrop-filter) only swap the fills; the rims stay, since they cost
+       nothing and still read as an edge on a flat pane. */
+    --glass-frost: blur(18px) saturate(1.5) brightness(0.97);
+    --glass-frost-deep: blur(28px) saturate(1.9) brightness(1.07);
+    --glass-rim-light: var(--booth-sheen);
+    --glass-rim-shade: color-mix(in oklab, var(--booth-smoke) 14%, transparent);
+    --glass-rim: inset 0 1px 0 var(--glass-rim-light), inset 0 -1px 0 var(--glass-rim-shade);
+    /* Drawer glass: the listener Sheet (components/ui/sheet.tsx) is a thin --bg
+       wash that only its backdrop blur makes readable. It turns opaque wherever
+       the booth fills do, and where backdrop-filter is unsupported, or the
+       now-playing text shows through it (#2132). */
+    --drawer-fill: color-mix(in oklab, var(--bg) 30%, transparent);
+    /* The classic skin's top bar (skins/classic/TopBar.tsx) is the same kind of
+       blurred wash, and goes opaque in the same places. */
+    --topbar-fill: color-mix(in oklab, var(--bg) 55%, transparent);
+    /* Text on an accent fill. --bg is the fallback; where relative colour is
+       supported it is near-white on a dark accent and near-black on a light
+       one, so Phosphor's amber and Blueprint's sky blue stay legible. */
+    --on-accent: var(--bg);
+    /* Default display + mono faces. A theme overrides --display-font/--mono-font
+     with a curated id, resolved to a family stack in lib/theme. */
+    --display-font: var(--font-fraunces);
+    --mono-font: var(--font-jetbrains);
+}
+
+/* Dark palette — by system preference when no [data-theme] is set. */
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        --bg: #100e0c;
+        --ink: #ece6dc;
+        --muted: #c1c0bd;
+        --soft-border: rgba(255, 255, 255, 0.1);
+        --separator-soft: rgba(255, 255, 255, 0.08);
+        --separator-strong: rgba(255, 255, 255, 0.12);
+        --overlay: rgba(0, 0, 0, 0.55);
+        --scrollbar: rgba(236, 230, 220, 0.25);
+        --scrollbar-hover: rgba(236, 230, 220, 0.5);
+        --drawer-shadow: -30px 0 60px -20px rgba(0, 0, 0, 0.7);
+        --grain-alpha: 0.25;
+        --grain-blend: screen;
+        /* Admin page deepens slightly in dark mode. */
+        --page-bg: color-mix(in oklab, var(--bg) 88%, var(--ink));
+        /* Sidebar darker than the page — toward black, since --ink is light here. */
+        --sidebar: color-mix(in oklab, var(--page-bg), #000 8%);
+        --booth-smoke: #000;
+        --booth-sheen: rgba(255, 255, 255, 0.1);
+        color-scheme: dark;
+    }
+}
+
+/* Manual override — wins over system preference. */
+:root[data-theme="dark"] {
+    --bg: #100e0c;
+    --ink: #ece6dc;
+    --muted: #c1c0bd;
+    --soft-border: rgba(255, 255, 255, 0.1);
+    --separator-soft: rgba(255, 255, 255, 0.08);
+    --separator-strong: rgba(255, 255, 255, 0.12);
+    --overlay: rgba(0, 0, 0, 0.55);
+    --scrollbar: rgba(236, 230, 220, 0.25);
+    --scrollbar-hover: rgba(236, 230, 220, 0.5);
+    --drawer-shadow: -30px 0 60px -20px rgba(0, 0, 0, 0.7);
+    --grain-alpha: 0.25;
+    --grain-blend: screen;
+    --page-bg: color-mix(in oklab, var(--bg) 88%, var(--ink));
+    /* Sidebar darker than the page — toward black, since --ink is light here. */
+    --sidebar: color-mix(in oklab, var(--page-bg), #000 8%);
+    --booth-smoke: #000;
+    --booth-sheen: rgba(255, 255, 255, 0.1);
+    color-scheme: dark;
+}
+
+/* Lightness 0.66 is the flip point: every built-in accent below it takes white
+   text, every one above it black. */
+@supports (color: oklch(from red l c h)) {
+    :root {
+        --on-accent: oklch(from var(--accent) clamp(0.16, (0.66 - l) * 1000, 0.99) 0 0);
+    }
+}
+
+/* --- globals.css lines 597-612 --- */
+.v3-toast {
+    background: var(--bg);
+    color: var(--ink);
+    border: 1px solid var(--ink);
+    padding: 12px 16px;
+    font-size: 12px;
+    letter-spacing: 0.05em;
+    font-family: inherit;
+    min-width: 280px;
+}
+.v3-toast[data-type="success"] {
+    color: var(--accent);
+}
+.v3-toast[data-type="error"] {
+    color: #c5302a;
+}
+
+/* --- globals.css lines 1033-1062 --- */
+.v3-title {
+    font-size: clamp(22px, 4.6vw, 56px);
+    line-height: 1.1;
+    letter-spacing: -0.01em;
+    font-weight: 800;
+    text-wrap: balance;
+}
+/* A clamp clips at the last line's box, which is shorter than the tails of g, j
+   and p in most display faces. This is room for the tails in all of them and,
+   at this line height, not enough to show the top of the line clamped away. */
+.v3-title:is(.line-clamp-1, .line-clamp-2) {
+    padding-bottom: 0.07em;
+}
+.v3-eyebrow {
+    font-size: 11px;
+    letter-spacing: 0.18em; /* tracked uppercase label (sans) */
+    text-transform: uppercase;
+    font-weight: 700;
+}
+.v3-caption {
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    font-weight: 500;
+}
+/* Mono comes from the type-roles block; this only turns on tabular figures. */
+.v3-tab-num {
+    font-variant-numeric: tabular-nums;
+}
+
+
+/* --- globals.css lines 2357-2470 --- */
+.admin-root {
+    --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
+    --danger: #c5302a;
+    --ink-soft: color-mix(in oklab, var(--ink) 6%, transparent);
+    --ink-softer: color-mix(in oklab, var(--ink) 3%, transparent);
+    /* The Mixing Desk's two songs: blue goes out, sand comes in, in every theme,
+       so the accent is left to mean "now". Set per mode, not mixed with --ink:
+       a blue ink turned the sand grey. The -name pair is for text, which needs
+       more contrast than a bar does. */
+    --desk-out: oklch(0.52 0.11 245);
+    --desk-in: oklch(0.54 0.1 70);
+    --desk-out-name: color-mix(in oklab, var(--ink) 45%, var(--desk-out));
+    --desk-in-name: color-mix(in oklab, var(--ink) 45%, var(--desk-in));
+    /* Higher-contrast muted than the listener surfaces — the theme's editorial
+       --muted sits ~3.5:1 on the card, under the readable floor for a dense
+       control panel. Derived from --ink/--bg so it tracks the palette. */
+    --muted: color-mix(in oklab, var(--ink) 62%, var(--bg));
+    /* Form controls: a clean fill with a softened outline that firms up under the
+       pointer. The theme's own --field is a grey step off --bg, which on a card
+       reads as a disabled control; the listener skins keep it, and so do the
+       meter troughs that read var(--field) directly. The outline stays at 3:1 or
+       better against the fill and the card. A theme picks its own with the
+       optional --field-admin and --input-admin, which have no :root value: the
+       default is the var() fallback here and in the dark rules below. */
+    --color-field: var(--field-admin, color-mix(in oklab, var(--surface) 35%, #fff));
+    --color-input: var(--input-admin, color-mix(in oklab, var(--ink) 64%, var(--bg)));
+    /* --card-bg / --page-bg and the shadcn --sidebar-* family live at :root (see
+       the note there) and are inherited. */
+}
+/* Dark: a well cut into the card rather than a pale box on it. */
+:root[data-theme="dark"] .admin-root {
+    --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
+    --desk-out: oklch(0.76 0.1 245);
+    --desk-in: oklch(0.86 0.09 80);
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .admin-root {
+        --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
+        --desk-out: oklch(0.76 0.1 245);
+        --desk-in: oklch(0.86 0.09 80);
+    }
+}
+
+.admin-root.paper {
+    background: var(--page-bg);
+    color: var(--ink);
+    min-height: 100vh;
+    /* Catch-all against horizontal overflow on mobile. `clip` (not `hidden`)
+       keeps vertical page scroll intact and still lets the weekly-schedule grid
+       scroll inside its own `overflow-x:auto` wrapper. */
+    overflow-x: clip;
+}
+
+/* Reserve the admin scrollbar to prevent 15px navigation shifts. scrollbar-gutter did not reserve
+   space in this layout. Scope to admin because player skins fill the viewport. */
+html:has(.admin-root.paper) {
+    overflow-y: scroll;
+    background: var(--page-bg);
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
+}
+
+/* Booth glass: the signed-in shell's rail and top bar are smoked studio glass,
+   and so are the Library Observatory's filter rail and top bar, which sits
+   outside the shell. Glass needs something behind it, so the page carries a
+   sparse field of ASCII glyphs, speckled by their own noise so they read as
+   printed, in the theme's ink. It is a mask over an --ink fill, so every theme
+   and mode colours it. The layer is fixed, so nothing moves behind the rail
+   and its blur stays static; only the sticky top bar re-blurs as content
+   scrolls under it. The tokens live at :root (see --booth-fill) because the
+   mobile drawer portals outside .admin-root. */
+.admin-booth {
+    isolation: isolate;
+    --booth-ascii: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='160' font-family='monospace' font-size='11'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.3' numOctaves='1' seed='4'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  3.2 0 0 0 -0.9'/><feComposite in2='SourceGraphic' operator='in'/></filter><g filter='url(%23g)'><text x='15' y='34'>.</text><text x='15' y='94'>*</text><text x='15' y='134'>*</text><text x='15' y='154'>/</text><text x='27' y='34'>.</text><text x='27' y='54'>/</text><text x='27' y='134'>/</text><text x='27' y='154'>:</text><text x='39' y='14'>.</text><text x='39' y='154'>.</text><text x='51' y='134'>.</text><text x='75' y='134'>+</text><text x='87' y='114'>.</text><text x='123' y='54'>.</text><text x='135' y='114'>:</text><text x='147' y='114'>.</text><text x='159' y='74'>+</text><text x='159' y='94'>.</text><text x='159' y='154'>/</text><text x='195' y='34'>.</text><text x='207' y='34'>+</text><text x='219' y='114'>.</text></g></svg>");
+}
+.admin-booth::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-color: color-mix(in oklab, var(--ink) 22%, transparent);
+    -webkit-mask: var(--booth-ascii) 0 0 / 240px 160px repeat;
+    mask: var(--booth-ascii) 0 0 / 240px 160px repeat;
+}
+/* Inside the rail, cards and hairlines go translucent too. Overriding the
+   tokens rather than the properties leaves the Tailwind hover and active
+   states in ui/sidebar.tsx working. */
+.admin-booth-rail,
+html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"] {
+    --card-bg: var(--booth-tile);
+    --color-line: var(--booth-edge);
+    --color-sidebar-border: var(--booth-edge);
+}
+.admin-booth-rail > [data-sidebar="sidebar"],
+html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
+.observatory-root .obs-rail {
+    background:
+        linear-gradient(118deg, var(--booth-sheen) 0%, transparent 24%, transparent 58%, color-mix(in srgb, var(--booth-sheen) 60%, transparent) 66%, transparent 74%),
+        linear-gradient(180deg, color-mix(in oklab, var(--booth-smoke) 16%, transparent), color-mix(in oklab, var(--booth-smoke) 5%, transparent)),
+        var(--booth-fill);
+    box-shadow: inset -1px 0 0 var(--booth-sheen), inset 0 1px 0 var(--booth-sheen);
+    -webkit-backdrop-filter: var(--booth-blur);
+    backdrop-filter: var(--booth-blur);
+}
+.admin-booth-bar {
+    background:
+        linear-gradient(180deg, color-mix(in oklab, var(--booth-smoke) 12%, transparent), color-mix(in oklab, var(--booth-smoke) 4%, transparent)),
+        var(--booth-fill);
+    border-bottom: 1px solid var(--booth-edge);
+    box-shadow: var(--glass-rim);
+    -webkit-backdrop-filter: var(--booth-blur);
+    backdrop-filter: var(--booth-blur);
+}
+
+/* --- globals.css lines 2612-2771 --- */
+.admin-root .eyebrow {
+    font-size: 11px;
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+    font-weight: 700;
+}
+.admin-root .caption {
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    font-weight: 500;
+    color: var(--muted);
+}
+.admin-root .mono-num {
+    font-variant-numeric: tabular-nums;
+}
+
+
+/* Collapse the panels' multi-column grids to one column. `!important` is required
+   because the panels set `grid-template-columns` via inline styles. */
+@media (max-width: 640px) {
+    .admin-root .stack-mobile {
+        grid-template-columns: 1fr !important;
+    }
+    .admin-root .strip-mobile {
+        grid-template-columns: repeat(2, 1fr) !important;
+    }
+    /* Two columns: left dividers only between columns, top dividers between rows. */
+    .admin-root .strip-mobile > *:nth-child(odd) {
+        border-left: none !important;
+    }
+    .admin-root .strip-mobile > *:nth-child(n + 3) {
+        border-top: 1px solid var(--separator-strong);
+    }
+}
+
+.admin-root .card[data-flash] {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    animation: settings-card-flash 2.6s ease-out forwards;
+}
+@keyframes settings-card-flash {
+    0%,
+    70% {
+        outline-color: var(--accent);
+    }
+    100% {
+        outline-color: transparent;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .admin-root .card[data-flash] {
+        animation: none;
+    }
+}
+
+/* Card */
+.admin-root .card {
+    border: 1px solid var(--ink);
+    background: var(--card-bg);
+    /* As a grid item, the default min-width: auto lets oversized children (long
+       URIs, JSON dumps in /admin/debug) push the column wider and blow out the
+       page; 0 lets the track shrink and forces wrapping instead. */
+    min-width: 0;
+}
+.admin-root .card-body {
+    /* Same reason. `clip` rather than `hidden`: hidden makes the body a scroll
+       container (overflow-y computes to auto), so a 1px vertical overflow grows a
+       full scrollbar inside every editor section on desktop-scrollbar platforms. */
+    min-width: 0;
+    overflow-x: clip;
+}
+.admin-root details {
+    min-width: 0;
+}
+/* Unbroken strings (track URIs, base64, raw URLs) in debug expansions would
+   otherwise force the card wider than the viewport. */
+.admin-root .card pre,
+.admin-root details pre {
+    overflow-wrap: anywhere;
+}
+.admin-root .card-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--ink);
+    background: var(--bar-bg);
+    flex-wrap: wrap;
+}
+/* A bar is a step darker than the card (lighter in dark themes), so the quiet
+   text on it steps toward the ink to stay readable. --muted-foreground is the
+   theme's own muted, which .admin-root does not override. */
+.bg-bar,
+.admin-root .card-head,
+.sw-seg .sw-head {
+    --color-muted: color-mix(in oklab, var(--muted-foreground) 65%, var(--ink));
+}
+.admin-root .card-head .title {
+    font-size: 11px;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    font-weight: 700;
+}
+.admin-root .card-head .sub {
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    color: var(--muted);
+    text-transform: uppercase;
+}
+.admin-root .card-head .right {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.admin-root .card-body {
+    padding: 14px;
+}
+.admin-root .card-body.tight {
+    padding: 10px 14px;
+}
+/* FOLDING CARDS. A card given a `foldKey` (admin/ui.tsx) folds to its header on
+   a phone; wider screens never fold. The body is hidden, not unmounted, so a
+   half-written line or steer is still there when it opens. */
+@media (max-width: 639.98px) {
+    .admin-root .card-head:has(> [aria-expanded]) {
+        padding-right: 42px;
+    }
+    .admin-root .card-head > [data-over-fold] {
+        position: relative;
+        z-index: 1;
+        /* Its touch-sized links don't make this bar taller than the others. */
+        margin-block: -9px;
+        pointer-events: none;
+    }
+    .admin-root .card-head > [data-over-fold] :is(a, button) {
+        pointer-events: auto;
+    }
+    .admin-root .card[data-folded] > .card-head {
+        flex-wrap: nowrap;
+        border-bottom: 0;
+    }
+    .admin-root .card[data-folded] > .card-head > .title {
+        white-space: nowrap;
+    }
+    .admin-root .card[data-folded] > .card-head > .sub {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .admin-root .card[data-folded] > .card-body {
+        display: none;
+    }
+}
+.admin-root .card-body.loose {
+    padding: 18px;
+}
+
+/* --- globals.css lines 3031-3125 --- */
+.admin-root .metric {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.admin-root .metric .n {
+    font-size: 32px;
+    font-weight: 800;
+    /* zero tracking so the mono digits don't collide */
+    letter-spacing: 0;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+.admin-root .metric .l {
+    font-size: 10px;
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 700;
+}
+.admin-root .metric.accent .n {
+    color: var(--accent);
+}
+
+/* Track row */
+.admin-root .track-row {
+    display: grid;
+    grid-template-columns: 24px 1fr 64px 60px 36px;
+    gap: 12px;
+    align-items: center;
+    padding: 7px 6px;
+    font-size: 12px;
+    border-bottom: 1px dashed var(--separator-strong);
+}
+.admin-root .track-row:last-child {
+    border-bottom: none;
+}
+.admin-root .track-row .idx {
+    font-size: 10px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.admin-root .track-row .title {
+    color: var(--ink);
+}
+.admin-root .track-row .title .artist {
+    color: var(--muted);
+}
+.admin-root .track-row .dur {
+    font-size: 10px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+/* Log line */
+.admin-root .log {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: baseline;
+    column-gap: 8px;
+    row-gap: 2px;
+    font-size: 11px;
+    line-height: 1.6;
+    padding: 4px 0;
+}
+.admin-root .log .t {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+.admin-root .log .k {
+    justify-self: start;
+    font-size: 9px;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    font-weight: 700;
+}
+.admin-root .log .msg {
+    grid-column: 1 / -1;
+    color: var(--ink);
+    word-break: break-word;
+}
+.admin-root .log.accent .k {
+    color: var(--accent);
+}
+.admin-root .log.muted .k {
+    color: var(--muted);
+}
+.admin-root .log.danger .k {
+    color: var(--danger);
+}
+
+/* Station Health Strip (admin dash header band). Instrument type follows data
+   shape (needle / LED ladder / linear bar / pilot lamp). Motion is driven
+   imperatively by StationHealthStrip's rAF loop; this is structure + state. */
+
+/* --- globals.css lines 3126-3391 --- */
+.admin-root .hs-strip {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    /* gauge face strokes, derived from ink so they track light + dark */
+    --hs-arc: color-mix(in oklab, var(--ink) 16%, transparent);
+    --hs-tick: color-mix(in oklab, var(--ink) 32%, transparent);
+}
+.admin-root .hs-cell {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 140px;
+    border-left: 1px solid var(--separator-strong);
+    padding: 13px 14px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    overflow: hidden;
+}
+.admin-root .hs-cell:first-child {
+    border-left: 0;
+}
+.admin-root .hs-cell.hs-lamp {
+    min-width: 196px;
+}
+/* on-air station context (weather / picker), stacked under the lamp */
+.admin-root .hs-lampctx {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-top: 2px;
+}
+.admin-root .hs-ctxrow {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+}
+.admin-root .hs-ctxk {
+    flex: none;
+    font-size: 9px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+}
+.admin-root .hs-ctxv {
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.admin-root .hs-ctxv.hs-busy {
+    color: var(--accent);
+}
+.admin-root .hs-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+}
+.admin-root .hs-lbl {
+    font-size: 10px;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.admin-root .hs-lbl .idx {
+    color: var(--muted);
+    margin-right: 7px;
+    font-weight: 500;
+}
+.admin-root .hs-sub {
+    font-size: 9px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    text-align: right;
+}
+.admin-root .hs-read {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+}
+.admin-root .hs-read .hs-v {
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.01em;
+}
+.admin-root .hs-read .hs-u {
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+}
+.admin-root .hs-read .hs-x {
+    margin-left: auto;
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+    align-self: flex-end;
+}
+.admin-root .hs-read .hs-x b {
+    color: var(--accent);
+    font-weight: 700;
+}
+.admin-root .hs-read.warn .hs-v {
+    color: var(--danger);
+}
+.admin-root .hs-read.warn .hs-x b {
+    color: var(--danger);
+}
+.admin-root .hs-gauge {
+    display: block;
+    width: 100%;
+    height: 64px;
+}
+/* tts inverted linear bar */
+.admin-root .hs-barwrap {
+    height: 54px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+}
+.admin-root .hs-track {
+    position: relative;
+    height: 12px;
+    border: 1px solid color-mix(in oklab, var(--ink) 20%, transparent);
+    background: transparent;
+}
+.admin-root .hs-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 0;
+    background: var(--ink);
+    transition:
+        width 0.5s cubic-bezier(0.2, 0.7, 0.2, 1),
+        background 0.3s;
+}
+.admin-root .hs-fill.mid {
+    background: var(--muted);
+}
+.admin-root .hs-fill.bad {
+    background: var(--danger);
+}
+.admin-root .hs-mark {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    /* caution threshold marker (ttsMidPct) — fixed on the 0–100% track */
+    left: 12%;
+    width: 1px;
+    background: color-mix(in oklab, var(--ink) 30%, transparent);
+}
+.admin-root .hs-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 8px;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+    font-weight: 600;
+}
+/* on-air pilot lamp */
+.admin-root .hs-lampbody {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    height: 54px;
+}
+.admin-root .hs-bulb {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    flex: none;
+    border: 1px solid var(--ink);
+    background: var(--bg);
+}
+.admin-root .hs-bulb .hs-core {
+    position: absolute;
+    inset: 5px;
+    border-radius: 50%;
+    background: color-mix(in oklab, var(--ink) 14%, transparent);
+}
+.admin-root .hs-bulb.hs-on {
+    border-color: var(--accent);
+}
+.admin-root .hs-bulb.hs-on .hs-core {
+    background: var(--accent);
+    box-shadow: 0 0 10px 2px color-mix(in oklab, var(--accent) 70%, transparent);
+}
+.admin-root .hs-bulb .hs-ring {
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    opacity: 0;
+}
+.admin-root .hs-bulb.hs-on .hs-ring {
+    /* Rings as the stream comes up, then rests: a ring that never stops keeps
+       the whole Dash drawing at the screen's full rate. */
+    animation: hs-ring 1.7s cubic-bezier(0.2, 0.7, 0.2, 1) 3;
+}
+@keyframes hs-ring {
+    0% {
+        transform: scale(1);
+        opacity: 0.7;
+    }
+    70% {
+        transform: scale(1.85);
+        opacity: 0;
+    }
+    100% {
+        opacity: 0;
+    }
+}
+.admin-root .hs-lampmeta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+.admin-root .hs-state {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+.admin-root .hs-state.hs-off {
+    color: var(--muted);
+}
+.admin-root .hs-rate {
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+}
+.admin-root .hs-rate b {
+    color: var(--ink);
+    font-weight: 700;
+}
+@media (prefers-reduced-motion: reduce) {
+    .admin-root .hs-bulb.hs-on .hs-ring {
+        display: none;
+    }
+    .admin-root .hs-fill {
+        transition: none;
+    }
+}
