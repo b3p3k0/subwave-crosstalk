@@ -12,17 +12,24 @@ let inFlight = false;
 let showName = "Crosstalk";
 let station = null;      // the last station read, for the runner card
 let today = null;        // the last episode read
-let busy = false;        // a dialog's request is on its way
+let todayOk = true;      // false while the last episode read failed: what's shown is stale
+const pending = {};      // per action: its request is on its way
+const target = {};       // per dialog: the episode it was opened for
 
 const STATE = {
   "not uploaded": ["Not uploaded", ""],
+  "not in upload": ["Not in the upload", ""],
   uploaded: ["Uploaded", "ink"],
   pressed: ["Pressed", "accent"],
+  uncertain: ["Press uncertain", "danger"],
   "on air": ["On air", "accent"],
+  heard: ["Heard · run stopped", "ink"],
+  "not heard": ["Pressed, not heard", "danger"],
   finished: ["Played", "solid"],
   missed: ["Missed", "danger"],
   stopped: ["Stopped", "danger"],
 };
+const BUSY = { run: "Running", upload: "Uploading", cleanup: "Cleaning up" };
 
 function text(name, value) {
   const el = $(name);
@@ -175,7 +182,7 @@ function renderStation(s) {
 
   if (s.stationAt) {
     const at = new Date(s.stationAt);
-    text("clock", at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    text("clock", clockOf(at.getTime()).slice(0, 5));
     const skew = (s.localMs - at.getTime()) / 1000;
     const shown = Math.abs(skew) < 0.05 ? 0 : skew;
     text("skew", (shown > 0 ? "+" : "") + shown.toFixed(1));
@@ -192,6 +199,7 @@ function show(name, on) {
 
 function renderToday(d) {
   today = d;
+  todayOk = true;
   const err = $("todayError");
   err.hidden = !d.error;
   err.textContent = d.error || "";
@@ -200,9 +208,10 @@ function renderToday(d) {
   if (!d.episode) {
     text("epTitle", showName);
     text("epLede", "No episode is coming up.");
-    text("nothingWhy", d.error ? "Fix the config, and this page picks it up by itself."
-      : `No episode folder for today (${d.today || "?"}) or later in ${d.folder || "the episodes folder"}. `
-        + "Make one with: python3 -m crosstalk new YYYY-MM-DD");
+    const folder = d.folder || "episodes";
+    text("nothingWhy", d.error ? "Fix what the red box says, then restart this page."
+      : `No episode folder for today (${d.today || "?"}) or later in the folder "${folder}". `
+        + `Make one with: python3 -m crosstalk new YYYY-MM-DD --root <the path to "${folder}">`);
     show("nothing", true);
     ["pipelineCard", "boardRow", "activityCard"].forEach((n) => show(n, false));
     return;
@@ -255,8 +264,8 @@ function renderRunner() {
   if (!today || !today.runner) return;
   const r = today.runner;
   const state = $("runState");
-  state.replaceChildren(r.running ? badge("Running", "accent", true) : badge("Not running"));
-  if (r.running && r.since) state.appendChild(el("span", "note-text", ` since ${clockOf(r.since * 1000)}`));
+  state.replaceChildren(r.busy ? badge(BUSY[r.busy] || r.busy, "accent", true) : badge("Not running"));
+  if (r.busy && r.since) state.appendChild(el("span", "note-text", ` since ${clockOf(r.since * 1000)}`));
   $("runStop").replaceChildren(r.stop ? badge("Present: nothing more will be pressed", "danger")
     : document.createTextNode("none"));
   if (!station) {
@@ -291,8 +300,8 @@ function renderFeed(events, notes) {
   const items = events.map((e) => ({ t: Date.parse(e.t || "") || 0, when: whenOf(e.t), who: "Runner",
                                      kind: e.step === "STOPPED" || e.step === "WARNING" ? "danger" : "",
                                      what: eventText(e) }))
-    .concat(notes.map((n) => ({ t: Date.parse((n.at || "").replace(" ", "T")) || 0,
-                                when: n.at ? n.at.slice(5) : "", who: "Note", kind: "accent", what: n.text })))
+    .concat(notes.map((n) => ({ t: Date.parse(n.at || "") || 0, when: whenOf(n.at), who: "Note", kind: "accent",
+                                what: n.text })))
     .sort((a, b) => b.t - a.t);
   const box = $("feed");
   box.replaceChildren();
@@ -313,18 +322,26 @@ function renderFeed(events, notes) {
 
 // ---- polling
 
+function stale(e) {
+  if (!todayOk) return;
+  todayOk = false;
+  const err = $("todayError");
+  err.hidden = false;
+  err.textContent = today ? `Can't read the episode right now (${e.message}). What you see is from before ${clockOf(Date.now())}.`
+    : `Can't read the episode folders (${e.message}).`;
+}
+
 async function poll() {
-  if (inFlight) return;  // one read at a time: a slow station must not stack them up or answer out of order
+  if (inFlight) return;  // one round at a time: a slow station must not stack reads up or answer out of order
   inFlight = true;
+  // Each read renders when it lands: a slow station never holds up the episode, or the other way round.
+  const st = api("/api/ui/station").then(renderStation, (e) => {
+    unreachable();
+    if (failures === 4) toast(`Something went wrong talking to this page's server. ${e.message}`, "err", 6000);
+  });
+  const td = api("/api/ui/today").then(renderToday, stale);
   try {
-    const [s, d] = await Promise.allSettled([api("/api/ui/station"), api("/api/ui/today")]);
-    if (d.status === "fulfilled") renderToday(d.value);
-    if (s.status === "fulfilled") {
-      renderStation(s.value);
-    } else {
-      unreachable();
-      if (failures === 4) toast(`Something went wrong talking to this page's server. ${s.reason.message}`, "err", 6000);
-    }
+    await Promise.allSettled([st, td]);
   } finally {
     inFlight = false;
   }
@@ -341,9 +358,12 @@ function schedule() {
 
 // ---- the two actions
 
-async function send(path, body, dialog) {
-  if (busy) return false;
-  busy = true;
+async function send(action, path, body, dialog) {
+  if (pending[action]) {
+    toast("Still sending the last one…", "err");
+    return false;
+  }
+  pending[action] = true;
   try {
     const r = await api(path, { method: "POST", body: JSON.stringify(body) });
     dialog.close();
@@ -354,28 +374,35 @@ async function send(path, body, dialog) {
     toast(e.message, "err", 7000);
     return false;
   } finally {
-    busy = false;
+    pending[action] = false;
   }
+}
+
+function openDialog(dialog, which) {
+  // The dialog acts on the episode shown when it opened, and says which one, even if the page moves on.
+  target[which] = today && today.episode;
+  text(`${which}For`, target[which] ? longDate(target[which]) : "");
+  dialog.showModal();
 }
 
 function wireDialogs() {
   const stopD = $("stopDialog");
   const noteD = $("noteDialog");
-  act("stop").addEventListener("click", () => stopD.showModal());
+  act("stop").addEventListener("click", () => openDialog(stopD, "stop"));
   act("stopCancel").addEventListener("click", () => stopD.close());
-  act("stopConfirm").addEventListener("click", () => send("/api/ui/stop", { episode: today && today.episode }, stopD));
+  act("stopConfirm").addEventListener("click", () => send("stop", "/api/ui/stop", { episode: target.stop }, stopD));
   act("note").addEventListener("click", () => {
-    noteD.showModal();
+    openDialog(noteD, "note");
     $("noteText").focus();
   });
   act("noteCancel").addEventListener("click", () => noteD.close());
   act("noteSave").addEventListener("click", async () => {
-    const t = $("noteText").value.trim();
-    if (!t) {
+    const t = $("noteText").value;
+    if (!t.trim()) {
       toast("Write the note first.", "err");
       return;
     }
-    if (await send("/api/ui/note", { episode: today && today.episode, text: t }, noteD)) $("noteText").value = "";
+    if (await send("note", "/api/ui/note", { episode: target.note, text: t }, noteD)) $("noteText").value = "";
   });
 }
 

@@ -490,30 +490,46 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._signed_in():
             return self._error(401, "signed out")
         try:
+            return self._send(200, self._read_today())
+        except Exception as e:                      # one bad file must not take the page down
+            return self._send(200, {"episode": None, "error": self._plain(e)})
+
+    def _plain(self, e):
+        """An error for the page: no paths above the episodes folder."""
+        msg = str(e) or type(e).__name__
+        return msg.replace(str(self.st.episodes), self.st.episodes.name)[:300]
+
+    def _read_today(self):
+        try:
             ac = air.air_cfg(self.st.cfg)
         except SystemExit as e:
-            return self._send(200, {"episode": None, "error": f"The [air] part of the config needs fixing: {e}"})
+            return {"episode": None, "error": f"The [air] part of the config needs fixing: {e}. "
+                                              "Fix it, then restart this page."}
         today = dt.datetime.now(ac["tz"]).date()
         out = {"today": today.isoformat(), "timezone": ac["tz"].key, "folder": self.st.episodes.name, "episode": None}
         ep = episodes.next_to_air(self.st.episodes, today)
         if not ep:
-            return self._send(200, out)
+            return out
         out.update(episode=ep.name, isToday=ep.name == today.isoformat())
         try:
             st = air.episode_status(ep)
             rows = air.part_states(self.st.cfg, ep, st)
-        except (SystemExit, OSError, ValueError) as e:
-            out["error"] = f"Can't read this episode's air folder: {e}"
-            return self._send(200, out)
+        except (SystemExit, OSError, ValueError, TypeError, AttributeError) as e:
+            out["error"] = f"Can't read this episode's air folder: {self._plain(e)}"
+            return out
         h = st["holder"]
-        out.update(
-            parts=rows,
-            pipeline=episodes.pipeline(ep, len(ac["times"]), rows),
-            runner={"running": bool(h), "what": h["what"] if h else None, "pid": h["pid"] if h else None,
-                    "since": h["since"] if h else None, "stop": st["stop"]},
-            activity=[{k: e[k] for k in EVENT_FIELDS if k in e} for e in st["events"][-30:]][::-1],
-            notes=episodes.read_notes(ep))
-        return self._send(200, out)
+        out.update(parts=rows,
+                   runner={"busy": h["what"] if h else None, "since": h["since"] if h else None, "stop": st["stop"]},
+                   activity=[{k: e[k] for k in EVENT_FIELDS if k in e} for e in st["events"][-30:]][::-1])
+        try:
+            out["pipeline"] = episodes.pipeline(ep, len(ac["times"]), rows, st)
+        except OSError as e:
+            out["pipeline"], out["error"] = [], f"Can't read the episode folder: {self._plain(e)}"
+        try:
+            out["notes"] = episodes.read_notes(ep)
+        except OSError as e:
+            out["notes"], out["error"] = [], f"Can't read NOTES.md: {self._plain(e)}"
+        return out
 
     def _episode(self, body):
         return episodes.by_name(self.st.episodes, body.get("episode"))
@@ -523,10 +539,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not ep:
             return self._error(404, "no such episode")
         d = ep / "air"
-        d.mkdir(exist_ok=True)
-        air.write_stop(d)
+        if d.is_symlink() or (d.exists() and not d.is_dir()):
+            return self._error(409, "the episode's air folder is a link or a file: not writing through it")
+        try:
+            d.mkdir(exist_ok=True)
+            air.write_stop(d)
+        except OSError as e:
+            return self._error(409, f"couldn't write the STOP file: {self._plain(e)}")
         return self._send(200, {"ok": True, "message": "Stopped: nothing more will be pressed. A part already "
-                                "queued still plays. To allow a run again, delete air/STOP in the episode's folder."})
+                                "queued still plays. Deleting air/STOP lets a run start again only if no part "
+                                "was pressed yet."})
 
     def _note(self, body):
         ep = self._episode(body)
@@ -536,15 +558,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not isinstance(text, str):
             return self._error(400, "a note needs some text")
         text = re.sub(r"[^\S\n]+\n", "\n", text.replace("\r\n", "\n").replace("\r", "\n"))
-        text = "".join(c for c in text if c == "\n" or c.isprintable()).strip()
-        if not text:
+        text = "".join(c for c in text if c in "\n\t" or c.isprintable()).strip("\n").rstrip()
+        if not text.strip():
             return self._error(400, "a note needs some text")
         if len(text) > MAX_NOTE:
             return self._error(400, f"a note is at most {MAX_NOTE} characters")
-        text = re.sub(r"(?m)^#", "\\#", text)      # a note can't fake a heading of its own
-        stamp = dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
-        with open(ep / "NOTES.md", "a", encoding="utf-8") as f:
-            f.write(f"\n## {stamp} · from the web page\n\n{text}\n")
+        try:
+            tz = air.air_cfg(self.st.cfg)["tz"]
+        except SystemExit:
+            tz = None
+        stamp = dt.datetime.now(tz).astimezone(tz).isoformat(timespec="seconds")
+        try:
+            episodes.append_note(ep, episodes.note_entry(stamp, text))
+        except OSError as e:
+            return self._error(409, f"couldn't write NOTES.md: {self._plain(e)}")
         return self._send(200, {"ok": True, "message": "Note left for the producer in NOTES.md."})
 
     def _static(self, name, cache=False):

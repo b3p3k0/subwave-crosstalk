@@ -322,8 +322,11 @@ def cmd_ids(cfg, a):
 
 
 def write_stop(d):
-    """The one way a run is stopped from outside: the runner checks for this file before every step."""
-    (d / "STOP").write_text(dt.datetime.now().isoformat() + "\n")
+    """The one way a run is stopped from outside: the runner checks for this file before every step.
+    Never written through a link."""
+    fd = os.open(d / "STOP", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w") as f:
+        f.write(dt.datetime.now().isoformat() + "\n")
 
 
 def cmd_stop(cfg, a):
@@ -375,28 +378,38 @@ def episode_status(ep):
 
 def part_states(cfg, ep, st, now=None):
     """One row per part: planned and latest times, upload, press, on air, and a state:
-    not uploaded, uploaded, pressed, on air, finished, missed, stopped."""
+    not uploaded, uploaded, pressed, uncertain (the press may or may not have landed), on air, finished,
+    heard (it went on air, then the run stopped watching), not heard (pressed, never heard, may still be queued),
+    missed (its latest start passed with no press), stopped (the run stopped before it), not in upload
+    (the config has a slot the uploaded episode doesn't fill)."""
     ac = air_cfg(cfg)
     tz = ac["tz"]
     now = now if now is not None else time.time()
-    m = st["uploaded"] or {}
-    up = {p.get("part"): p for p in m.get("parts", [])}
+    m = st["uploaded"]
+    up = {p.get("part"): p for p in (m or {}).get("parts", []) if isinstance(p, dict)}
     try:
-        air_date = m.get("air_date") or episode_date(ep, None)
+        air_date = (m or {}).get("air_date") or episode_date(ep, None)
     except SystemExit:
         air_date = None
-    pressed = {p.get("part"): p for p in st["pressed"]}
-    on, done, stopped = {}, set(), None
+    recorded = {p.get("part"): p for p in st["pressed"]}
+    on, done, pressed, uncertain, stopped = {}, set(), set(), set(), None
     for e in st["events"]:
-        step, part = e.get("step"), e.get("part")
+        step, part = str(e.get("step") or ""), e.get("part")
         if step == "ON AIR":
             on[part] = e
         elif step == "finished":
             done.add(part)
+        elif step in ("pressed", "already queued"):
+            pressed.add(part)
+        elif step.startswith("press uncertain"):
+            uncertain.add(part)
         elif step == "STOPPED":
-            stopped = e
+            stopped = str(e.get("reason") or "")
+    late_part = re.match(r"part (\d+): its latest start", stopped or "")
+    late_part = int(late_part.group(1)) if late_part else None
+    not_heard = bool(stopped) and "not heard on air" in stopped
     rows = []
-    for i in range(max(len(ac["times"]), len(up))):
+    for i in range(max(len(up), len(ac["times"]))):
         n = i + 1
         planned = ac["times"][i] if i < len(ac["times"]) else None
         latest = ac["latest"][i] if i < len(ac["latest"]) else None
@@ -405,14 +418,23 @@ def part_states(cfg, ep, st, now=None):
             h, mi, *sec = (int(x) for x in latest.split(":"))
             late = now > dt.datetime.combine(dt.date.fromisoformat(air_date), dt.time(h, mi, sec[0] if sec else 0),
                                              tz).timestamp()
-        if n in done:
+        if m and n not in up:
+            state = "not in upload"      # a slot this upload doesn't use: a run won't play anything here
+        elif n in done:
             state = "finished"
         elif n in on:
-            state = "on air"
-        elif n in pressed:
-            state = "pressed"
+            state = "heard" if stopped else "on air"
+        elif n in pressed or n in uncertain or n in recorded:
+            if stopped and not_heard and (n in pressed or n in uncertain):
+                state = "not heard"
+            elif n in uncertain:
+                state = "uncertain"
+            elif n in pressed:
+                state = "pressed"
+            else:                        # recorded before the press, but no press logged
+                state = "stopped" if stopped else "pressed"
         elif stopped:
-            state = "stopped"
+            state = "missed" if n == late_part else "stopped"
         elif late:
             state = "missed"
         elif n in up:
@@ -420,7 +442,7 @@ def part_states(cfg, ep, st, now=None):
         else:
             state = "not uploaded"
         rows.append({"part": n, "planned": planned, "latest": latest, "filename": up.get(n, {}).get("filename"),
-                     "seconds": up.get(n, {}).get("seconds"), "pressedAt": pressed.get(n, {}).get("at"),
+                     "seconds": up.get(n, {}).get("seconds"), "pressedAt": recorded.get(n, {}).get("at"),
                      "heardAt": on.get(n, {}).get("startedAt"), "state": state})
     return rows
 

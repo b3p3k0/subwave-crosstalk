@@ -144,6 +144,7 @@ h1, h2, h3, p { margin: 0; }
 .grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .note-text { font-size: 12px; color: var(--muted); }
 .note-text.below { margin-top: 14px; }
+.table-wrap { overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th { text-align: left; padding: 8px 14px; font-size: 9px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase;
   color: var(--muted); border-bottom: 1px solid var(--line); }
@@ -163,7 +164,8 @@ h1, h2, h3, p { margin: 0; }
 .step.part .mark { border-color: var(--accent); color: var(--accent); }
 .kv { display: grid; grid-template-columns: 110px 1fr; gap: 8px 12px; font-size: 13px; margin: 0; }
 .kv dt { color: var(--muted); font-size: 12px; }
-.kv dd { margin: 0; }
+.kv dd { margin: 0; min-width: 0; }
+.kv dd .badge { white-space: normal; }
 .feed .e { display: grid; grid-template-columns: 76px 74px 1fr; gap: 10px; align-items: start; padding: 9px 14px;
   border-bottom: 1px solid var(--separator-strong); font-size: 13px; }
 .feed .e:last-child { border-bottom: 0; }

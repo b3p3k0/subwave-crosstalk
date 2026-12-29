@@ -120,10 +120,12 @@
       <div class="grid2" data-bind="boardRow" hidden>
         <section class="card">
           <div class="card-head"><span class="title">Parts</span><span class="sub">the air board</span></div>
-          <table class="table">
-            <thead><tr><th>#</th><th>Length</th><th>Planned</th><th>Latest</th><th>Pressed</th><th>Heard</th><th>State</th></tr></thead>
-            <tbody data-bind="parts"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>#</th><th>Length</th><th>Planned</th><th>Latest</th><th>Pressed</th><th>Heard</th><th>State</th></tr></thead>
+              <tbody data-bind="parts"></tbody>
+            </table>
+          </div>
         </section>
         <section class="card">
           <div class="card-head"><span class="title">Runner</span><span class="sub">air token only</span></div>
@@ -134,7 +136,7 @@
               <dt>Show on air</dt><dd data-bind="runShow">—</dd>
               <dt>Override</dt><dd data-bind="runOverride">—</dd>
             </dl>
-            <p class="note-text below">Your timer or cron starts the runner before air. Stopping it leaves the music playing; a part already queued still plays.</p>
+            <p class="note-text below">Your timer or cron starts the runner before air. Stopping the show leaves the music playing; a part already queued still plays.</p>
           </div>
         </section>
       </div>
@@ -150,8 +152,9 @@
 <dialog class="dialog" data-bind="stopDialog" aria-labelledby="stop-title">
   <div class="bar" id="stop-title">Stop the show</div>
   <div class="body">
+    <p>Episode: <b data-bind="stopFor"></b></p>
     <p><b>Stop pressing parts.</b> A part already queued still plays. The show's music carries on.</p>
-    <p class="note-text">This writes a STOP file in the episode's folder. To allow a run again, delete it.</p>
+    <p class="note-text">This writes a STOP file in the episode's folder. Deleting it lets a run start again only if no part was pressed yet.</p>
   </div>
   <div class="foot">
     <button class="btn ghost" type="button" data-action="stopCancel">Cancel</button>
@@ -162,6 +165,7 @@
 <dialog class="dialog" data-bind="noteDialog" aria-labelledby="note-title">
   <div class="bar" id="note-title">Note for the producer</div>
   <div class="body">
+    <p>Episode: <b data-bind="noteFor"></b></p>
     <label class="field"><span class="sr-only">Note</span>
       <textarea class="textarea" data-bind="noteText" maxlength="2000" placeholder="What should the next show do differently?"></textarea>
     </label>

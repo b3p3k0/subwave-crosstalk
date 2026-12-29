@@ -1,16 +1,27 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Episode folders as the web page sees them: which one airs next, and how far each has come.
+"""Episode folders as the web page sees them: which one airs next, how far each has come, and the notes
+left for the producer.
 
-Folders are named for their air date (YYYY-MM-DD), as `crosstalk new` makes them. Everything here only reads."""
+Folders are named for their air date (YYYY-MM-DD), as `crosstalk new` makes them."""
 import datetime as dt
-import json
+import os
 import re
 from pathlib import Path
 
 from . import config
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_PART = re.compile(r"part(\d+)")
+HEADING = re.compile(r"## (\S+) · from the web page")
+FENCE = re.compile(r"(~{3,})text")
+
+
+def _date(name):
+    if not isinstance(name, str) or not DATE.fullmatch(name):
+        return None
+    try:
+        return dt.date.fromisoformat(name)
+    except ValueError:
+        return None
 
 
 def root_of(cfg, given=None):
@@ -21,16 +32,14 @@ def root_of(cfg, given=None):
 
 
 def dated(root):
-    """(date, folder) for every date-named folder under root, oldest first."""
+    """(date, folder) for every date-named folder under root, oldest first. Links are skipped."""
     out = []
     if not root.is_dir():
         return out
     for p in root.iterdir():
-        if p.is_dir() and not p.is_symlink() and DATE.fullmatch(p.name):
-            try:
-                out.append((dt.date.fromisoformat(p.name), p))
-            except ValueError:
-                continue
+        day = _date(p.name)
+        if day and p.is_dir() and not p.is_symlink():
+            out.append((day, p))
     return sorted(out)
 
 
@@ -44,58 +53,91 @@ def next_to_air(root, today):
 
 def by_name(root, name):
     """The date folder called NAME under root, or None. NAME comes from the page, so it is checked strictly."""
-    if not isinstance(name, str) or not DATE.fullmatch(name):
+    if not _date(name):
         return None
     p = root / name
     return p if p.is_dir() and not p.is_symlink() else None
 
 
-def pipeline(ep, n_parts, rows):
-    """The steps the kit can see in the folder, each with how many parts have reached it.
-    Picking stories and research are the producer's own work: no file says when they are done."""
+def _files(ep, pattern, n_parts, rx):
+    """Parts 1..n_parts that have a regular file matching pattern; rx picks the part number from the path."""
+    found = set()
+    for f in ep.glob(pattern):
+        m = rx.fullmatch(f.relative_to(ep).as_posix())
+        if m and f.is_file() and not f.is_symlink() and 1 <= int(m.group(1)) <= n_parts:
+            found.add(int(m.group(1)))
+    return len(found)
+
+
+def pipeline(ep, n_parts, rows, status):
+    """The steps the kit can see in the folder, each with how many parts have reached it. The upload count
+    comes from the same status read as the parts table. Picking stories and research are the producer's
+    own work: no file says when they are done."""
     ep = Path(ep)
-    recorded = {int(m.group(1)) for f in ep.glob("audio/part*/upload.*") if (m := _PART.fullmatch(f.parent.name))}
-    manifest = ep / "air" / "jingles.json"
-    uploaded = 0
-    if manifest.exists():
-        try:
-            uploaded = len(json.loads(manifest.read_text()).get("parts") or [])
-        except (ValueError, AttributeError):
-            uploaded = 0
+    uploaded = len(((status or {}).get("uploaded") or {}).get("parts") or [])
     review = ep / "review"
-    steps = [
-        ("plan", "Plan", len({int(m.group(1)) for f in ep.glob("plans/part*.json") if (m := _PART.fullmatch(f.stem))})),
-        ("write", "Write", len({int(m.group(1)) for f in ep.glob("writing/part*-s*.txt") if (m := _PART.match(f.name))})),
-        ("edit", "Edit", len({int(m.group(1)) for f in ep.glob("script/part*.txt") if (m := _PART.fullmatch(f.stem))})),
-        ("review", "Second opinion", None if not review.is_dir() else (1 if any(review.iterdir()) else 0)),
-        ("record", "Record", len(recorded)),
-        ("upload", "Upload", uploaded),
+    counts = [
+        ("plan", "Plan", _files(ep, "plans/part*.json", n_parts, re.compile(r"plans/part(\d+)\.json"))),
+        ("write", "Write", _files(ep, "writing/part*-s*.txt", n_parts, re.compile(r"writing/part(\d+)-s\d+\.txt"))),
+        ("edit", "Edit", _files(ep, "script/part*.txt", n_parts, re.compile(r"script/part(\d+)\.txt"))),
+        ("review", "Second opinion", None),
+        ("record", "Record", _files(ep, "audio/part*/upload.*", n_parts, re.compile(r"audio/part(\d+)/upload\.(flac|mp3)"))),
+        ("upload", "Upload", min(uploaded, n_parts)),
         ("air", "On air", sum(1 for r in rows if r["state"] == "finished")),
-        ("sources", "Sources page", 1 if (ep / "air" / "sources.json").exists() else 0),
+        ("sources", "Sources page", None),
     ]
+    flags = {"review": review.is_dir() and any(f.is_file() for f in review.iterdir()),
+             "sources": (ep / "air" / "sources.json").is_file()}
     out = []
-    for key, label, count in steps:
-        if key in ("review", "sources"):
-            done = bool(count)
-            out.append({"key": key, "label": label, "count": None, "of": None, "done": done})
+    for key, label, count in counts:
+        if count is None:
+            out.append({"key": key, "label": label, "count": None, "of": None, "done": flags[key]})
         else:
-            out.append({"key": key, "label": label, "count": count, "of": n_parts, "done": bool(n_parts) and count >= n_parts})
+            out.append({"key": key, "label": label, "count": count, "of": n_parts,
+                        "done": bool(n_parts) and count >= n_parts})
     return out
 
 
+# ---- notes: each entry is a heading the page owns and a fenced block, so nothing in a note is read as
+# Markdown (no headings, links or images) and the block's edges are unambiguous.
+
+def note_entry(stamp, text):
+    longest = max((len(m.group(0)) for m in re.finditer(r"~+", text)), default=0)
+    fence = "~" * max(3, longest + 1)
+    return f"\n## {stamp} · from the web page\n\n{fence}text\n{text}\n{fence}\n"
+
+
+def append_note(ep, entry):
+    """Append to NOTES.md, never through a link."""
+    fd = os.open(Path(ep) / "NOTES.md", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(entry)
+
+
 def read_notes(ep, limit=20):
-    """The notes this page left in NOTES.md (its own entry format), newest first."""
+    """The notes this page left in NOTES.md, newest first, with their text exactly as written."""
     f = Path(ep) / "NOTES.md"
-    if not f.exists():
+    if not f.is_file() or f.is_symlink():
         return []
-    notes, cur = [], None
-    for line in f.read_text().splitlines():
-        m = re.fullmatch(r"## (\S+ \S+) · from the web page", line)
-        if m:
-            cur = {"at": m.group(1), "text": ""}
-            notes.append(cur)
-        elif line.startswith("## "):
-            cur = None               # someone else's heading: not ours
-        elif cur is not None:
-            cur["text"] = (cur["text"] + "\n" + line).strip()
+    lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+    notes, i = [], 0
+    while i < len(lines):
+        h = HEADING.fullmatch(lines[i])
+        if not h:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        fm = FENCE.fullmatch(lines[j]) if j < len(lines) else None
+        if not fm:
+            i = j
+            continue
+        body, k = [], j + 1
+        while k < len(lines) and lines[k] != fm.group(1):
+            body.append(lines[k])
+            k += 1
+        if k < len(lines):               # a closed block only
+            notes.append({"at": h.group(1), "text": "\n".join(body)})
+        i = k + 1
     return list(reversed(notes))[:limit]

@@ -96,6 +96,7 @@ def test_not_uploaded_then_missed(tmp_path):
 
 
 def test_uploaded_pressed_on_air_finished(tmp_path):
+    """The happy path, one log line at a time."""
     cfg = cfg_for(tmp_path)
     ep = episode(tmp_path, pressed=[{"part": 1, "filename": "p1.wav", "at": at("2027-01-07", "12:00")}],
                  log=[{"step": "run start", "parts": 2}, {"step": "pressed", "part": 1}])
@@ -108,6 +109,47 @@ def test_uploaded_pressed_on_air_finished(tmp_path):
     rows = air.part_states(cfg, ep, air.episode_status(ep), now=at("2027-01-07", "12:06"))
     assert [r["state"] for r in rows] == ["finished", "uploaded"]
     assert rows[1]["seconds"] == 410.5 and rows[1]["planned"] == "12:15:00" and rows[1]["latest"] == "12:20"
+
+
+def test_pressed_json_alone_is_not_a_press(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, pressed=[{"part": 1, "at": 1}],
+                 log=[{"step": "run start"}, {"step": "STOPPED", "reason": "part 1: the station refused to play it"}])
+    assert states(cfg, ep, at("2027-01-07", "12:01")) == ["stopped", "stopped"]
+
+
+def test_uncertain_and_not_heard(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, pressed=[{"part": 1, "at": 1}],
+                 log=[{"step": "run start"}, {"step": "press uncertain: watching, not pressing again", "part": 1}])
+    assert states(cfg, ep, at("2027-01-07", "12:01")) == ["uncertain", "uploaded"]
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write(json.dumps({"step": "STOPPED", "reason": "p1.wav not heard on air within 900 s"}) + "\n")
+    assert states(cfg, ep, at("2027-01-07", "12:20")) == ["not heard", "stopped"]
+
+
+def test_a_stop_while_on_air_is_not_left_on_air(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, pressed=[{"part": 1, "at": 1}],
+                 log=[{"step": "run start"}, {"step": "pressed", "part": 1}, {"step": "ON AIR", "part": 1},
+                      {"step": "STOPPED", "reason": "STOP file"}])
+    assert states(cfg, ep, at("2027-01-07", "12:03")) == ["heard", "stopped"]
+
+
+def test_the_part_that_ran_late_is_missed_the_rest_stopped(tmp_path):
+    cfg = cfg_for(tmp_path)
+    cfg["air"]["part_times"].append("12:30:00")
+    cfg["air"]["latest_start"].append("12:35")
+    ep = episode(tmp_path, uploaded=False, log=[{"step": "run start"}, {"step": "STOPPED",
+                 "reason": "part 1: its latest start, 12:05, has passed"}])
+    assert states(cfg, ep, at("2027-01-07", "12:06")) == ["missed", "stopped", "stopped"]
+
+
+def test_an_episode_with_fewer_parts_than_slots_shows_only_its_parts(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path)
+    (ep / "air" / "jingles.json").write_text(json.dumps({"air_date": "2027-01-07", "parts": [{"part": 1, "filename": "p1.wav"}]}))
+    assert states(cfg, ep, at("2027-01-07", "13:00")) == ["missed", "not in upload"]
 
 
 def test_a_stopped_run_marks_the_rest_stopped(tmp_path):
@@ -146,10 +188,11 @@ def test_next_to_air(tmp_path):
     assert episodes.next_to_air(tmp_path / "missing", dt.date(2027, 1, 1)) is None
 
 
-@pytest.mark.parametrize("name", ["../x", "2027-01-07/../..", "2027-1-7", "", None, 7, "2027-01-08"])
+@pytest.mark.parametrize("name", ["../x", "2027-01-07/../..", "2027-1-7", "", None, 7, "2027-01-08", "2027-02-30"])
 def test_by_name_refuses_anything_but_a_real_date_folder(tmp_path, name):
     (tmp_path / "2027-01-07").mkdir()
     (tmp_path / "2027-01-08").symlink_to(tmp_path / "2027-01-07")
+    (tmp_path / "2027-02-30").mkdir()
     assert episodes.by_name(tmp_path, name) is None
 
 
@@ -163,17 +206,19 @@ def test_pipeline_counts_what_is_in_the_folder(tmp_path):
     cfg = cfg_for(tmp_path)
     ep = episode(tmp_path)
     for f in ("plans/part1.json", "plans/part2.json", "writing/part1-s11.txt", "writing/part1-s22.txt",
-              "script/part1.txt", "audio/part1/upload.flac", "audio/part2/final.mp3", "plans/notes.json"):
+              "script/part1.txt", "audio/part1/upload.flac", "audio/part2/final.mp3", "plans/notes.json",
+              "script/part3.txt", "plans/part1.json.bak"):
         (ep / f).parent.mkdir(parents=True, exist_ok=True)
         (ep / f).write_text("x")
     (ep / "review").mkdir()
     rows = air.part_states(cfg, ep, air.episode_status(ep), now=at("2027-01-07", "11:00"))
-    got = {s["key"]: (s["count"], s["done"]) for s in episodes.pipeline(ep, 2, rows)}
+    st = air.episode_status(ep)
+    got = {s["key"]: (s["count"], s["done"]) for s in episodes.pipeline(ep, 2, rows, st)}
     assert got == {"plan": (2, True), "write": (1, False), "edit": (1, False), "review": (None, False),
                    "record": (1, False), "upload": (2, True), "air": (0, False), "sources": (None, False)}
     (ep / "review" / "second-opinion.md").write_text("x")
     (ep / "air" / "sources.json").write_text("{}")
-    got = {s["key"]: s["done"] for s in episodes.pipeline(ep, 2, rows)}
+    got = {s["key"]: s["done"] for s in episodes.pipeline(ep, 2, rows, st)}
     assert got["review"] and got["sources"]
 
 
@@ -251,7 +296,7 @@ def test_today_reads_the_episode(page):
     assert code == 200 and d["episode"] == today_name() and d["isToday"]
     assert [r["state"] for r in d["parts"]] in (["uploaded", "uploaded"], ["missed", "uploaded"], ["missed", "missed"])
     assert [s["key"] for s in d["pipeline"]][0] == "plan"
-    assert d["runner"] == {"running": False, "what": None, "pid": None, "since": None, "stop": False}
+    assert d["runner"] == {"busy": None, "since": None, "stop": False}
     assert d["activity"] == [{"t": "2027-01-07T11:50:00+00:00", "step": "run start", "parts": 2, "air_date": today_name()}]
 
 
@@ -261,6 +306,7 @@ def test_today_reports_a_broken_upload_record(page):
     cookie, _ = page.sign_in()
     d = page.req("GET", "/api/ui/today", cookie=cookie)[1]
     assert d["episode"] == today_name() and "parts must be 1..N" in d["error"] and "parts" not in d
+    assert str(page.root) not in d["error"] and "episodes/" in d["error"]          # no path above the folder
 
 
 def test_stop_writes_the_stop_file_after_the_checks(page):
@@ -285,13 +331,53 @@ def test_note_is_appended_and_read_back(page):
     ep = episode(page.root, today_name())
     (ep / "NOTES.md").write_text("# Notes\n\n## the producer's own heading\n\nnot ours\n")
     cookie, csrf = page.sign_in()
-    code, d = page.req("POST", "/api/ui/note", {"episode": ep.name, "text": "Fewer 'look,' openers.\r\n## fake heading\n\x07"},
-                       cookie=cookie, csrf=csrf)
+    text = "Fewer 'look,' openers.\r\n\n## not a heading\n  indented ~~~ tildes\n![img](http://x/y) \x07"
+    code, d = page.req("POST", "/api/ui/note", {"episode": ep.name, "text": text}, cookie=cookie, csrf=csrf)
     assert code == 200
     body = (ep / "NOTES.md").read_text()
-    assert body.startswith("# Notes\n") and "\\## fake heading" in body and "\x07" not in body
+    assert body.startswith("# Notes\n") and "\n~~~~text\n" in body and "\x07" not in body
     notes = page.req("GET", "/api/ui/today", cookie=cookie)[1]["notes"]
-    assert len(notes) == 1 and notes[0]["text"] == "Fewer 'look,' openers.\n\\## fake heading"
+    assert len(notes) == 1
+    assert notes[0]["text"] == "Fewer 'look,' openers.\n\n## not a heading\n  indented ~~~ tildes\n![img](http://x/y)"
+    assert dt.datetime.fromisoformat(notes[0]["at"]).utcoffset() is not None
+
+
+def test_note_needs_sign_in_and_csrf(page):
+    ep = episode(page.root, today_name())
+    cookie, csrf = page.sign_in()
+    assert page.req("POST", "/api/ui/note", {"episode": ep.name, "text": "x"})[0] == 401
+    assert page.req("POST", "/api/ui/note", {"episode": ep.name, "text": "x"}, cookie=cookie)[0] == 403
+    assert page.req("POST", "/api/ui/note", {"episode": ep.name, "text": "x"}, cookie=cookie, csrf=csrf, origin=False)[0] == 403
+    assert not (ep / "NOTES.md").exists()
+
+
+def test_writes_never_go_through_links(page, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    ep = page.root / today_name()
+    ep.mkdir()
+    (ep / "air").symlink_to(elsewhere)
+    (ep / "NOTES.md").symlink_to(elsewhere / "notes.md")
+    cookie, csrf = page.sign_in()
+    assert page.req("POST", "/api/ui/stop", {"episode": ep.name}, cookie=cookie, csrf=csrf)[0] == 409
+    assert page.req("POST", "/api/ui/note", {"episode": ep.name, "text": "x"}, cookie=cookie, csrf=csrf)[0] == 409
+    assert list(elsewhere.iterdir()) == []
+    (ep / "air").unlink()
+    (ep / "air").mkdir()
+    (ep / "air" / "STOP").symlink_to(elsewhere / "stop")
+    assert page.req("POST", "/api/ui/stop", {"episode": ep.name}, cookie=cookie, csrf=csrf)[0] == 409
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_held_lock_shows_what_holds_it_and_the_page_never_takes_it(page):
+    ep = episode(page.root, today_name())
+    lock = air.EpisodeLock(ep / "air", "upload")
+    try:
+        cookie, _ = page.sign_in()
+        assert page.req("GET", "/api/ui/today", cookie=cookie)[1]["runner"]["busy"] == "upload"
+    finally:
+        lock.f.close()
+    air.EpisodeLock(ep / "air", "run").f.close()          # free again: the page didn't keep it
 
 
 @pytest.mark.parametrize("text,code", [("", 400), ("   \n ", 400), (None, 400), (7, 400), ("x" * 2001, 400),
@@ -306,3 +392,50 @@ def test_station_read_reports_the_override_as_unknown_when_unreachable(page):
     cookie, _ = page.sign_in()
     d = page.req("GET", "/api/ui/station", cookie=cookie)[1]
     assert d["reachable"] is False
+
+
+def test_station_read_carries_the_override(tmp_path):
+    import http.server
+    answers = {"/api/health": {"status": "on-air"}, "/api/now-playing": {"context": {"activeShow": {"id": "s_xt"}}},
+               "/api/schedule": {"override": {"until": 1}}}
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(answers.get(self.path, {})).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    fake = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    p = Page(tmp_path)
+    p.st.cfg["station"]["api"] = f"http://127.0.0.1:{fake.server_address[1]}/api"
+    try:
+        cookie, _ = p.sign_in()
+        d = p.req("GET", "/api/ui/station", cookie=cookie)[1]
+        assert d["reachable"] and d["override"] is True and d["show"]["id"] == "s_xt"
+        answers["/api/schedule"] = {"override": None}
+        assert p.req("GET", "/api/ui/station", cookie=cookie)[1]["override"] is False
+    finally:
+        p.srv.shutdown()
+        p.srv.server_close()
+        fake.shutdown()
+        fake.server_close()
+
+
+def test_sources_leaves_its_marker(tmp_path):
+    from crosstalk import sources
+    conf = tmp_path / "crosstalk.toml"
+    conf.write_text('[show]\nanchor = "A"\n[cast.A]\nname = "Ann"\n')
+    ep = tmp_path / "2027-01-07"
+    (ep / "script").mkdir(parents=True)
+    (ep / "script" / "part1.txt").write_text("A: Hello there.\n")
+    assert not (ep / "air" / "sources.json").exists()
+    sources.main([str(ep), str(tmp_path / "site"), "--no-audio", "--all-parts", "--config", str(conf)])
+    marker = json.loads((ep / "air" / "sources.json").read_text())
+    assert marker["out"] == str((tmp_path / "site").resolve()) and marker["at"]
