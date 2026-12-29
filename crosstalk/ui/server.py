@@ -496,15 +496,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _plain(self, e):
         """An error for the page: no paths above the episodes folder."""
-        msg = str(e) or type(e).__name__
-        return msg.replace(str(self.st.episodes), self.st.episodes.name)[:300]
+        return self._scrub(str(e) or type(e).__name__)[:300]
+
+    def _scrub(self, text):
+        """No paths above the episodes folder, and no home folder, in anything the page shows."""
+        text = text.replace(str(self.st.episodes), self.st.episodes.name)
+        return text.replace(str(Path.home()), "~")
 
     def _read_today(self):
         try:
             ac = air.air_cfg(self.st.cfg)
         except SystemExit as e:
             return {"episode": None, "error": f"The [air] part of the config needs fixing: {e}. "
-                                              "Fix it, then restart this page."}
+                                              "Fix it, then restart `crosstalk ui`."}
         today = dt.datetime.now(ac["tz"]).date()
         out = {"today": today.isoformat(), "timezone": ac["tz"].key, "folder": self.st.episodes.name, "episode": None}
         ep = episodes.next_to_air(self.st.episodes, today)
@@ -520,7 +524,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         h = st["holder"]
         out.update(parts=rows,
                    runner={"busy": h["what"] if h else None, "since": h["since"] if h else None, "stop": st["stop"]},
-                   activity=[{k: e[k] for k in EVENT_FIELDS if k in e} for e in st["events"][-30:]][::-1])
+                   activity=[{k: self._scrub(e[k]) if isinstance(e[k], str) else e[k] for k in EVENT_FIELDS if k in e}
+                             for e in st["events"][-30:]][::-1])
         try:
             out["pipeline"] = episodes.pipeline(ep, len(ac["times"]), rows, st)
         except OSError as e:
@@ -547,8 +552,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError as e:
             return self._error(409, f"couldn't write the STOP file: {self._plain(e)}")
         return self._send(200, {"ok": True, "message": "Stopped: nothing more will be pressed. A part already "
-                                "queued still plays. Deleting air/STOP lets a run start again only if no part "
-                                "was pressed yet."})
+                                "queued still plays. Deleting air/STOP lets a run start again only if the runner "
+                                "hasn't recorded a press (air/pressed.json)."})
 
     def _note(self, body):
         ep = self._episode(body)

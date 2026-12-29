@@ -108,7 +108,7 @@ and can stop it; taking over from an agent comes later, if at all.
 | Card | What | Done when |
 |---|---|---|
 | U1 | Server skeleton: `crosstalk ui`, static files, CSS tokens, the shell in Subwave's style, Host and Origin checks, the password | Built 2026-12-28 |
-| U2 | **Today**: the next episode to air, its pipeline read from the folder, the air board, the runner, activity; Stop the show; a note for the producer. `air status` and the page share one status function | Tests on built episode folders cover every part state; `air status` output is unchanged; stop and note pass the request checks |
+| U2 | **Today**: the next episode to air, its pipeline read from the folder, the air board, the runner, activity; Stop the show; a note for the producer. `air status` and the page share one status function | Tests on built episode folders cover every part state; `air status` output is unchanged for readable folders (one deliberate change: a live pid that doesn't hold the lock no longer counts as in progress); stop and note pass the request checks |
 | U3 | **Episodes**, read-only: the list (next to air on top, then later ones; aired ones after, newest first) and each episode's tabs (plan, facts, drafts, script, second opinion, audio, air, sources page) | Every tab reads the example episode |
 | U4 | **Outlets**: preferred and banned lists in one file, a Preferred only switch, and a check that marks facts citing a banned outlet (or, with Preferred only, no preferred one). `AGENTS.md` tells the producer to read the file first | The check works from the CLI and the page |
 | U5 | **Pre-production actions**: new episode, a plain text editor for plans and scripts, write, record, upload, dry run, clean up, sources page, each as its CLI command with its output; the Read before air gate | Each action runs its CLI command; a test station shows the result; nothing is pressed |
@@ -136,6 +136,17 @@ Review: each card is reviewed by a model from a different vendor before the next
   producer reads it; the kit does nothing else with it.
 - **Station strip** gains the schedule override flag (public `/schedule`).
 - Not in U2: who is producing (no file says so yet), Read before air, any button that presses or uploads.
+
+**U2 known limits** (from two outside review passes, 2026-12-29):
+
+- The page trusts the episodes folder the way the CLI does: it belongs to the person running the kit. Writes
+  (STOP, NOTES.md) refuse links and anything that isn't a plain file, but a process that can write in the folder
+  can still race them, and reads follow links. Anyone who can write there can already change what goes on air.
+- `air status` reads everything before it prints, so on an unreadable file it prints nothing before the error
+  (it used to print the lines before it). Both end with the same error.
+- Whether a run holds the episode comes from `/proc/locks` (Linux); elsewhere a live pid is taken at its word.
+- The air log and NOTES.md are read whole on every poll. They are per episode and small.
+- No test drives Today, Note and Stop during a live run against a fake station; that comes with U5's test station.
 
 ## Later slices (not planned yet)
 

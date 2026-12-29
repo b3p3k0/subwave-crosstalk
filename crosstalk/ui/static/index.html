@@ -154,7 +154,7 @@
   <div class="body">
     <p>Episode: <b data-bind="stopFor"></b></p>
     <p><b>Stop pressing parts.</b> A part already queued still plays. The show's music carries on.</p>
-    <p class="note-text">This writes a STOP file in the episode's folder. Deleting it lets a run start again only if no part was pressed yet.</p>
+    <p class="note-text">This writes a STOP file in the episode's folder. Deleting it lets a run start again only if the runner hasn't recorded a press (air/pressed.json).</p>
   </div>
   <div class="foot">
     <button class="btn ghost" type="button" data-action="stopCancel">Cancel</button>

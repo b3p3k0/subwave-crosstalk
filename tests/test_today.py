@@ -75,11 +75,25 @@ def test_air_status_prints_what_it_always_did(tmp_path, capsys, kind):
     else:
         log = [] if kind == "empty-log" else [{"t": f"2027-01-07T12:00:{i:02d}+00:00", "step": "x", "n": i} for i in range(12)]
         ep = episode(tmp_path, pressed=[{"part": 1, "filename": "p1.wav", "at": 1.0}], log=log, stop=True)
-        pid = os.getpid() if kind != "stale-lock" else 999999999
-        (ep / "air" / "run.lock").write_text(f"{pid} run\n")
+        held = None
+        if kind == "stale-lock":
+            (ep / "air" / "run.lock").write_text("999999999 run\n")
+        else:
+            held = air.EpisodeLock(ep / "air", "run")       # a real holder, as a running show would be
     want = old_status(ep)
     air.cmd_status({}, argparse.Namespace(episode=str(ep)))
     assert capsys.readouterr().out == want
+    if kind not in ("empty", "stale-lock"):
+        held.f.close()
+
+
+def test_a_live_pid_that_does_not_hold_the_lock_is_not_a_holder(tmp_path, capsys):
+    """Changed on purpose (2026-12-29): a reused pid used to show as "in progress"."""
+    ep = episode(tmp_path)
+    (ep / "air" / "run.lock").write_text(f"{os.getpid()} run\n")
+    assert air.episode_status(ep)["holder"] is None
+    air.cmd_status({}, argparse.Namespace(episode=str(ep)))
+    assert "in progress: none" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- part states
@@ -116,6 +130,31 @@ def test_pressed_json_alone_is_not_a_press(tmp_path):
     ep = episode(tmp_path, pressed=[{"part": 1, "at": 1}],
                  log=[{"step": "run start"}, {"step": "STOPPED", "reason": "part 1: the station refused to play it"}])
     assert states(cfg, ep, at("2027-01-07", "12:01")) == ["stopped", "stopped"]
+
+
+def test_a_recorded_press_is_pressing_only_while_a_run_holds_the_episode(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, pressed=[{"part": 1, "at": 1}], log=[{"step": "run start"}])
+    lock = air.EpisodeLock(ep / "air", "run")
+    try:
+        rows = air.part_states(cfg, ep, air.episode_status(ep), now=at("2027-01-07", "12:01"))
+        assert rows[0]["state"] == "pressing" and rows[0]["pressedAt"] is None
+    finally:
+        lock.f.close()
+    assert states(cfg, ep, at("2027-01-07", "12:01")) == ["uncertain", "uploaded"]   # the runner died mid-press
+
+
+def test_after_cleanup_the_parts_read_as_removed(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, pressed=[{"part": 1, "at": 1}],
+                 log=[{"step": "run start"}, {"step": "pressed", "part": 1}, {"step": "ON AIR", "part": 1},
+                      {"step": "finished", "part": 1}, {"step": "run done"}])
+    (ep / "air" / "jingles.json").rename(ep / "air" / "jingles.1700000000.removed.json")
+    st = air.episode_status(ep)
+    assert st["uploaded"] is None and st["archived"]
+    assert states(cfg, ep, at("2027-01-07", "11:00")) == ["finished", "removed"]
+    rows = air.part_states(cfg, ep, st, now=at("2027-01-07", "11:00"))
+    assert {s["key"]: s["count"] for s in episodes.pipeline(ep, 2, rows, st)}["upload"] == 2
 
 
 def test_uncertain_and_not_heard(tmp_path):
@@ -207,14 +246,14 @@ def test_pipeline_counts_what_is_in_the_folder(tmp_path):
     ep = episode(tmp_path)
     for f in ("plans/part1.json", "plans/part2.json", "writing/part1-s11.txt", "writing/part1-s22.txt",
               "script/part1.txt", "audio/part1/upload.flac", "audio/part2/final.mp3", "plans/notes.json",
-              "script/part3.txt", "plans/part1.json.bak"):
+              "script/part3.txt", "plans/part1.json.bak", "plans/part02.json", "writing/part2-s-7.txt"):
         (ep / f).parent.mkdir(parents=True, exist_ok=True)
         (ep / f).write_text("x")
     (ep / "review").mkdir()
     rows = air.part_states(cfg, ep, air.episode_status(ep), now=at("2027-01-07", "11:00"))
     st = air.episode_status(ep)
     got = {s["key"]: (s["count"], s["done"]) for s in episodes.pipeline(ep, 2, rows, st)}
-    assert got == {"plan": (2, True), "write": (1, False), "edit": (1, False), "review": (None, False),
+    assert got == {"plan": (2, True), "write": (2, True), "edit": (1, False), "review": (None, False),
                    "record": (1, False), "upload": (2, True), "air": (0, False), "sources": (None, False)}
     (ep / "review" / "second-opinion.md").write_text("x")
     (ep / "air" / "sources.json").write_text("{}")
@@ -298,6 +337,23 @@ def test_today_reads_the_episode(page):
     assert [s["key"] for s in d["pipeline"]][0] == "plan"
     assert d["runner"] == {"busy": None, "since": None, "stop": False}
     assert d["activity"] == [{"t": "2027-01-07T11:50:00+00:00", "step": "run start", "parts": 2, "air_date": today_name()}]
+
+
+def test_activity_never_shows_paths_above_the_folder(page):
+    ep = episode(page.root, today_name(), log=[{"t": "2027-01-07T12:00:00+00:00", "step": "STOPPED",
+                 "reason": f"error: can't open {page.root}/x/air/a and {Path.home()}/secret"}])
+    cookie, _ = page.sign_in()
+    reason = page.req("GET", "/api/ui/today", cookie=cookie)[1]["activity"][0]["reason"]
+    assert str(page.root) not in reason and str(Path.home()) not in reason and "episodes/x/air/a" in reason
+
+
+def test_a_fifo_in_place_of_notes_is_refused_without_hanging(page):
+    ep = episode(page.root, today_name())
+    os.mkfifo(ep / "NOTES.md")
+    os.mkfifo(ep / "air" / "STOP")
+    cookie, csrf = page.sign_in()
+    assert page.req("POST", "/api/ui/note", {"episode": ep.name, "text": "x"}, cookie=cookie, csrf=csrf)[0] == 409
+    assert page.req("POST", "/api/ui/stop", {"episode": ep.name}, cookie=cookie, csrf=csrf)[0] == 409
 
 
 def test_today_reports_a_broken_upload_record(page):
@@ -439,3 +495,8 @@ def test_sources_leaves_its_marker(tmp_path):
     sources.main([str(ep), str(tmp_path / "site"), "--no-audio", "--all-parts", "--config", str(conf)])
     marker = json.loads((ep / "air" / "sources.json").read_text())
     assert marker["out"] == str((tmp_path / "site").resolve()) and marker["at"]
+    empty = tmp_path / "2027-01-08"
+    (empty / "script").mkdir(parents=True)
+    with pytest.raises(SystemExit):
+        sources.main([str(empty), str(tmp_path / "site2"), "--no-audio", "--config", str(conf)])
+    assert not (empty / "air" / "sources.json").exists()

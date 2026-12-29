@@ -8,7 +8,7 @@ const act = (name) => document.querySelector(`[data-action="${name}"]`);
 let csrf = null;
 let failures = 0;
 let timer = null;
-let inFlight = false;
+const inFlight = {};     // per read: one at a time, so a slow one never stacks up or blocks the other
 let showName = "Crosstalk";
 let station = null;      // the last station read, for the runner card
 let today = null;        // the last episode read
@@ -19,6 +19,8 @@ const target = {};       // per dialog: the episode it was opened for
 const STATE = {
   "not uploaded": ["Not uploaded", ""],
   "not in upload": ["Not in the upload", ""],
+  removed: ["Removed from the station", ""],
+  pressing: ["Pressing…", "accent"],
   uploaded: ["Uploaded", "ink"],
   pressed: ["Pressed", "accent"],
   uncertain: ["Press uncertain", "danger"],
@@ -198,8 +200,10 @@ function show(name, on) {
 }
 
 function renderToday(d) {
+  const zoneChanged = !today || today.timezone !== d.timezone;
   today = d;
   todayOk = true;
+  if (zoneChanged && station && station.stationAt) text("clock", clockOf(Date.parse(station.stationAt)).slice(0, 5));
   const err = $("todayError");
   err.hidden = !d.error;
   err.textContent = d.error || "";
@@ -209,7 +213,7 @@ function renderToday(d) {
     text("epTitle", showName);
     text("epLede", "No episode is coming up.");
     const folder = d.folder || "episodes";
-    text("nothingWhy", d.error ? "Fix what the red box says, then restart this page."
+    text("nothingWhy", d.error ? "Fix what the red box says, then restart crosstalk ui."
       : `No episode folder for today (${d.today || "?"}) or later in the folder "${folder}". `
         + `Make one with: python3 -m crosstalk new YYYY-MM-DD --root <the path to "${folder}">`);
     show("nothing", true);
@@ -331,20 +335,19 @@ function stale(e) {
     : `Can't read the episode folders (${e.message}).`;
 }
 
-async function poll() {
-  if (inFlight) return;  // one round at a time: a slow station must not stack reads up or answer out of order
-  inFlight = true;
+function read(name, path, onOk, onErr) {
+  if (inFlight[name]) return;
+  inFlight[name] = true;
+  api(path).then(onOk, onErr).finally(() => { inFlight[name] = false; });
+}
+
+function poll() {
   // Each read renders when it lands: a slow station never holds up the episode, or the other way round.
-  const st = api("/api/ui/station").then(renderStation, (e) => {
+  read("station", "/api/ui/station", renderStation, (e) => {
     unreachable();
     if (failures === 4) toast(`Something went wrong talking to this page's server. ${e.message}`, "err", 6000);
   });
-  const td = api("/api/ui/today").then(renderToday, stale);
-  try {
-    await Promise.allSettled([st, td]);
-  } finally {
-    inFlight = false;
-  }
+  read("today", "/api/ui/today", renderToday, stale);
 }
 
 function schedule() {

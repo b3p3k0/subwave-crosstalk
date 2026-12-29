@@ -30,6 +30,7 @@ import json
 import mimetypes
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -324,7 +325,11 @@ def cmd_ids(cfg, a):
 def write_stop(d):
     """The one way a run is stopped from outside: the runner checks for this file before every step.
     Never written through a link."""
-    fd = os.open(d / "STOP", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    fd = os.open(d / "STOP", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(f"{d / 'STOP'} is not a plain file")
+    os.ftruncate(fd, 0)
     with os.fdopen(fd, "w") as f:
         f.write(dt.datetime.now().isoformat() + "\n")
 
@@ -337,12 +342,44 @@ def cmd_stop(cfg, a):
     return 0
 
 
+def _flock_held(path):
+    """Whether some process holds a flock on PATH, read from /proc/locks without taking it.
+    None when the system can't say (no /proc/locks)."""
+    try:
+        st = os.stat(path)
+        table = Path("/proc/locks").read_text()
+    except OSError:
+        return None
+    key = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    return any("FLOCK" in f and key in f for f in (line.split() for line in table.splitlines()))
+
+
+def _archived(d):
+    """The newest upload record `air cleanup` set aside, or None."""
+    best = None
+    for f in d.glob("jingles.*.removed.json"):
+        try:
+            stamp = int(f.name.split(".")[1])
+        except (IndexError, ValueError):
+            continue
+        if best is None or stamp > best[0]:
+            best = (stamp, f)
+    if not best:
+        return None
+    try:
+        m = json.loads(best[1].read_text())
+        return m if isinstance(m, dict) and isinstance(m.get("parts"), list) else None
+    except (OSError, ValueError):
+        return None
+
+
 def episode_status(ep):
     """What the episode's air/ folder says, read only (never takes the lock): the upload record, the presses,
     STOP, who holds run.lock, and the air log. `air status` and the web page both read this."""
     d = Path(ep).resolve() / "air"
     out = {"uploaded": manifest(d) if d.is_dir() else None, "pressed_raw": None, "pressed": [], "stop": False,
            "holder": None, "log": False, "log_tail": [], "events": []}
+    out["archived"] = _archived(d) if d.is_dir() and not out["uploaded"] else None
     pressed = d / "pressed.json"
     if pressed.exists():
         out["pressed_raw"] = pressed.read_text().strip()
@@ -355,7 +392,8 @@ def episode_status(ep):
     lockf = d / "run.lock"
     if lockf.exists():
         parts = lockf.read_text().split()
-        if parts and Path(f"/proc/{parts[0]}").exists():
+        # A live pid is not proof (pids are reused): ask the kernel whether the lock is held, when it can say.
+        if parts and Path(f"/proc/{parts[0]}").exists() and _flock_held(lockf) is not False:
             out["holder"] = {"pid": parts[0], "what": " ".join(parts[1:2]), "since": lockf.stat().st_mtime}
     logf = d / "air.log"
     if logf.exists():
@@ -378,14 +416,16 @@ def episode_status(ep):
 
 def part_states(cfg, ep, st, now=None):
     """One row per part: planned and latest times, upload, press, on air, and a state:
-    not uploaded, uploaded, pressed, uncertain (the press may or may not have landed), on air, finished,
+    not uploaded, uploaded, removed (cleanup took it off the station), pressing (recorded, the press is on
+    its way), pressed, uncertain (the press may or may not have landed), on air, finished,
     heard (it went on air, then the run stopped watching), not heard (pressed, never heard, may still be queued),
     missed (its latest start passed with no press), stopped (the run stopped before it), not in upload
     (the config has a slot the uploaded episode doesn't fill)."""
     ac = air_cfg(cfg)
     tz = ac["tz"]
     now = now if now is not None else time.time()
-    m = st["uploaded"]
+    m = st["uploaded"] or st.get("archived")
+    removed = not st["uploaded"] and bool(m)       # `air cleanup` took the parts off the station
     up = {p.get("part"): p for p in (m or {}).get("parts", []) if isinstance(p, dict)}
     try:
         air_date = (m or {}).get("air_date") or episode_date(ep, None)
@@ -431,18 +471,19 @@ def part_states(cfg, ep, st, now=None):
                 state = "uncertain"
             elif n in pressed:
                 state = "pressed"
-            else:                        # recorded before the press, but no press logged
-                state = "stopped" if stopped else "pressed"
+            else:                        # recorded before the press, no press logged (yet)
+                state = "stopped" if stopped else ("pressing" if st["holder"] else "uncertain")
         elif stopped:
             state = "missed" if n == late_part else "stopped"
         elif late:
             state = "missed"
         elif n in up:
-            state = "uploaded"
+            state = "removed" if removed else "uploaded"
         else:
             state = "not uploaded"
         rows.append({"part": n, "planned": planned, "latest": latest, "filename": up.get(n, {}).get("filename"),
-                     "seconds": up.get(n, {}).get("seconds"), "pressedAt": recorded.get(n, {}).get("at"),
+                     "seconds": up.get(n, {}).get("seconds"),
+                     "pressedAt": recorded.get(n, {}).get("at") if (n in pressed or n in uncertain) else None,
                      "heardAt": on.get(n, {}).get("startedAt"), "state": state})
     return rows
 

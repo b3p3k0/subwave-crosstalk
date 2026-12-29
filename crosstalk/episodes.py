@@ -6,6 +6,7 @@ Folders are named for their air date (YYYY-MM-DD), as `crosstalk new` makes them
 import datetime as dt
 import os
 import re
+import stat
 from pathlib import Path
 
 from . import config
@@ -74,14 +75,15 @@ def pipeline(ep, n_parts, rows, status):
     comes from the same status read as the parts table. Picking stories and research are the producer's
     own work: no file says when they are done."""
     ep = Path(ep)
-    uploaded = len(((status or {}).get("uploaded") or {}).get("parts") or [])
+    st = status or {}
+    uploaded = len((st.get("uploaded") or st.get("archived") or {}).get("parts") or [])
     review = ep / "review"
     counts = [
-        ("plan", "Plan", _files(ep, "plans/part*.json", n_parts, re.compile(r"plans/part(\d+)\.json"))),
-        ("write", "Write", _files(ep, "writing/part*-s*.txt", n_parts, re.compile(r"writing/part(\d+)-s\d+\.txt"))),
-        ("edit", "Edit", _files(ep, "script/part*.txt", n_parts, re.compile(r"script/part(\d+)\.txt"))),
+        ("plan", "Plan", _files(ep, "plans/part*.json", n_parts, re.compile(r"plans/part([1-9]\d*)\.json"))),
+        ("write", "Write", _files(ep, "writing/part*-s*.txt", n_parts, re.compile(r"writing/part([1-9]\d*)-s-?\d+\.txt"))),
+        ("edit", "Edit", _files(ep, "script/part*.txt", n_parts, re.compile(r"script/part([1-9]\d*)\.txt"))),
         ("review", "Second opinion", None),
-        ("record", "Record", _files(ep, "audio/part*/upload.*", n_parts, re.compile(r"audio/part(\d+)/upload\.(flac|mp3)"))),
+        ("record", "Record", _files(ep, "audio/part*/upload.*", n_parts, re.compile(r"audio/part([1-9]\d*)/upload\.(flac|mp3)"))),
         ("upload", "Upload", min(uploaded, n_parts)),
         ("air", "On air", sum(1 for r in rows if r["state"] == "finished")),
         ("sources", "Sources page", None),
@@ -109,7 +111,10 @@ def note_entry(stamp, text):
 
 def append_note(ep, entry):
     """Append to NOTES.md, never through a link."""
-    fd = os.open(Path(ep) / "NOTES.md", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o644)
+    fd = os.open(Path(ep) / "NOTES.md", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError("NOTES.md is not a plain file")
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(entry)
 
