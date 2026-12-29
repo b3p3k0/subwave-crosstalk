@@ -337,10 +337,11 @@ function renderCountdown() {
   text("toAirSub", `first part ${clockOf(d.airAt)}`);
   let label;
   if (has("on air")) label = "On air now";
-  else if (has("pressing", "pressed")) label = "Starting: queued";
   else if (has("uncertain", "not heard")) label = "Check the board";
-  else if (all("finished", "removed") && has("finished")) label = "Aired";
   else if (has("stopped", "missed", "heard")) label = has("finished", "heard") ? "Stopped partway" : "Didn't air";
+  else if (has("pressing", "pressed")) label = "Starting: queued";
+  else if (all("finished")) label = "Aired";
+  else if (has("removed")) label = has("finished") ? "Stopped partway" : "Didn't air";   // cleaned up unplayed
   else if (left > 0) label = `in ${span(left)}`;
   else label = has("finished") ? "Between parts" : "Due now";
   text("toAir", label);

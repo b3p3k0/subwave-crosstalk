@@ -548,7 +548,8 @@ def test_sources_before_air_includes_every_part(tmp_path, capsys):
     text = (tmp_path / "site" / "transcript.txt").read_text()
     assert "Part 1 here" in text and "Part 2 here" in text
     with open(ep / "air" / "air.log", "a") as f:                 # after a run: only what aired
-        f.write(json.dumps({"step": "run start"}) + "\n" + json.dumps({"step": "ON AIR", "part": 2}) + "\n")
+        f.write("".join(json.dumps(r) + "\n" for r in ({"step": "run start"}, {"step": "ON AIR", "part": 2},
+                                                       {"step": "run done"})))
     sources.main([str(ep), str(tmp_path / "site"), "--no-audio", "--config", str(conf)])
     text = (tmp_path / "site" / "transcript.txt").read_text()
     assert "Part 1 here" not in text and "Part 2 here" in text
@@ -573,14 +574,14 @@ def run_sources(tmp_path, conf, ep, *extra):
 
 
 def test_sources_play_records_without_a_run_start_still_count_as_a_run(tmp_path):
-    conf, ep = sources_ep(tmp_path, [{"step": "ON AIR", "part": 2}])
+    conf, ep = sources_ep(tmp_path, [{"step": "ON AIR", "part": 2}, {"step": "run done"}])
     text, marker = run_sources(tmp_path, conf, ep)
     assert "Part 1 here" not in text and "Part 2 here" in text and marker["stage"] == "after air"
 
 
 def test_sources_reads_only_the_latest_run(tmp_path):
     conf, ep = sources_ep(tmp_path, [{"step": "run start"}, {"step": "ON AIR", "part": 1},
-                                     {"step": "run start"}, {"step": "ON AIR", "part": 2}])
+                                     {"step": "run start"}, {"step": "ON AIR", "part": 2}, {"step": "run done"}])
     text, _ = run_sources(tmp_path, conf, ep)
     assert "Part 1 here" not in text and "Part 2 here" in text
 
@@ -599,6 +600,84 @@ def test_sources_when_nothing_aired_says_take_the_page_down(tmp_path):
     rows = air.part_states(cfg_for(tmp_path), ep, air.episode_status(ep), now=at("2027-01-07", "13:00"))
     src = [s for s in episodes.pipeline(ep, 2, rows, air.episode_status(ep)) if s["key"] == "sources"][0]
     assert not src["done"] and "take the page down" in src["note"]
+
+
+def test_sources_only_takes_canonical_script_names(tmp_path):
+    conf, ep = sources_ep(tmp_path, [])
+    (ep / "script" / "part1-draft.txt").write_text("A: An unaired draft line.\n")
+    (ep / "script" / "part2.txt.bak").write_text("A: A backup line.\n")
+    text, _ = run_sources(tmp_path, conf, ep)
+    assert "draft" not in text and "backup" not in text and "Part 1 here" in text
+
+
+@pytest.mark.parametrize("sign", ["uncertain", "pressed.json", "broken line"])
+def test_sources_any_sign_of_a_run_is_not_before_air(tmp_path, sign):
+    conf, ep = sources_ep(tmp_path, [])
+    if sign == "uncertain":
+        (ep / "air" / "air.log").write_text(json.dumps({"step": "press uncertain: watching", "part": 1}) + "\n")
+    elif sign == "pressed.json":
+        (ep / "air" / "pressed.json").write_text("[]")
+    else:
+        (ep / "air" / "air.log").write_text("{not json\n")
+    with pytest.raises(SystemExit, match="under way"):        # a run, with no end logged: not "before air"
+        run_sources(tmp_path, conf, ep)
+    assert not (tmp_path / "site" / "transcript.txt").exists()
+
+
+def test_sources_refuses_while_a_run_is_under_way(tmp_path):
+    conf, ep = sources_ep(tmp_path, [])
+    text, _ = run_sources(tmp_path, conf, ep)                 # the before-air page
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write(json.dumps({"step": "run start"}) + "\n")
+    with pytest.raises(SystemExit, match="under way"):
+        run_sources(tmp_path, conf, ep)
+    assert (tmp_path / "site" / "transcript.txt").read_text() == text     # untouched
+
+
+def test_sources_did_not_air_replaces_the_files_and_drops_old_audio(tmp_path):
+    conf, ep = sources_ep(tmp_path, [])
+    run_sources(tmp_path, conf, ep)
+    (tmp_path / "site" / "episode.mp3").write_bytes(b"old full show")
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write(json.dumps({"step": "run start"}) + "\n" + json.dumps({"step": "STOPPED", "reason": "x"}) + "\n")
+    with pytest.raises(SystemExit, match="did not air"):
+        run_sources(tmp_path, conf, ep)
+    site = tmp_path / "site"
+    assert "did not air" in (site / "transcript.txt").read_text()
+    assert json.loads((site / "episode.json").read_text())["aired"] is False
+    assert not (site / "episode.mp3").exists() and not list(site.glob(".sources-*"))
+
+
+def test_sources_no_audio_rebuild_drops_a_fuller_runs_audio(tmp_path):
+    conf, ep = sources_ep(tmp_path, [])
+    run_sources(tmp_path, conf, ep)
+    (tmp_path / "site" / "episode.mp3").write_bytes(b"both parts")
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in ({"step": "run start"}, {"step": "ON AIR", "part": 1},
+                                                       {"step": "STOPPED", "reason": "x"})))
+    text, marker = run_sources(tmp_path, conf, ep)
+    assert "Part 2 here" not in text and marker["stage"] == "after air"
+    assert not (tmp_path / "site" / "episode.mp3").exists()
+
+
+def test_sources_refuses_when_an_aired_part_has_no_script(tmp_path):
+    conf, ep = sources_ep(tmp_path, [])
+    text, _ = run_sources(tmp_path, conf, ep)
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in ({"step": "run start"}, {"step": "ON AIR", "part": 3},
+                                                       {"step": "run done"})))
+    with pytest.raises(SystemExit, match=r"parts \[3\] aired but have no script"):
+        run_sources(tmp_path, conf, ep)
+    assert (tmp_path / "site" / "transcript.txt").read_text() == text
+
+
+def test_sources_missing_recordings_leave_the_last_page_whole(tmp_path):
+    from crosstalk import sources
+    conf, ep = sources_ep(tmp_path, [])
+    text, _ = run_sources(tmp_path, conf, ep)
+    with pytest.raises(SystemExit, match="missing recordings"):
+        sources.main([str(ep), str(tmp_path / "site"), "--config", str(conf)])      # audio wanted, none there
+    assert (tmp_path / "site" / "transcript.txt").read_text() == text
 
 
 def test_pipeline_asks_for_sources_again_after_a_run(tmp_path):

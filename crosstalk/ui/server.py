@@ -592,7 +592,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             f = ep / "script" / f"part{n}.txt"
             if not self._inside(ep, f):
                 return self._error(404, "no script for this part yet")
-            with open(f, encoding="utf-8", errors="replace") as fh:
+            try:
+                fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                return self._error(404, "no script for this part yet")
+            with os.fdopen(fd, encoding="utf-8", errors="replace") as fh:
+                if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                    return self._error(404, "no script for this part yet")
                 text = fh.read(MAX_SCRIPT + 1)
             return self._send(200, {"part": int(n), "text": text[:MAX_SCRIPT], "truncated": len(text) > MAX_SCRIPT})
         found = self._audio_of(ep, n)
@@ -602,8 +608,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _stream(self, f, ctype):
         """Send a file in chunks: never the whole recording in memory, and no body for HEAD."""
-        with open(f, "rb") as fh:
-            size = os.fstat(fh.fileno()).st_size
+        try:
+            fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            return self._error(404, "no recording for this part yet")
+        with os.fdopen(fd, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_AUDIO:     # checked on what was opened
+                return self._error(404, "no recording for this part yet")
+            size = st.st_size
             self._headers(200, ctype, size, {"Accept-Ranges": "none", "Content-Disposition": "inline"})
             if self.command == "HEAD":
                 return

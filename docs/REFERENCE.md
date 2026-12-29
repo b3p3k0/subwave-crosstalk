@@ -252,14 +252,29 @@ on air to end.
 
 ## Sources
 
-`crosstalk sources EPISODE OUTDIR [--title T] [--no-audio]` writes a transcript of every part to
-`transcript.txt`. It takes speaker names from `[cast.*].name` and strips the fact tags.
+`crosstalk sources EPISODE OUTDIR [--title T] [--no-audio] [--all-parts]` writes a transcript to
+`transcript.txt`. It takes speaker names from `[cast.*].name` and strips the fact tags. Only `script/partN.txt`
+files count (never `part1-draft.txt` or a backup).
+
+Which parts it includes depends on the episode's air log:
+
+| The log says | `sources` |
+|---|---|
+| No run yet | Every part, headed "before air". Publish it before the show, so listeners can check the facts while it plays |
+| A run is under way (no end logged) | Refuses: run it after the show |
+| The latest run ended | Only the parts that run heard on air. A part that aired without a script stops it |
+| The latest run put nothing on air | Replaces the files with a "did not air" notice and tells you to take down an earlier page |
+
+`--all-parts` includes every part whatever the log says. Any sign of a run (a press, an uncertain press,
+`air/pressed.json`, a line it can't read) counts as one.
 
 For a web page, `episode.json` gives you the same transcript in structured form along with the fact IDs
-each part used. We start our sources page with `facts-used.md`, which lists each fact that made it to
-air along with its line from the plan.
+each part used. We start our sources page with `facts-used.md`, which lists each fact with its line from the plan.
 
-`episode.mp3` joins the parts with two seconds between them.
+`episode.mp3` joins the parts with two seconds between them. With `--no-audio`, an older `episode.mp3` is
+removed, so a page never keeps the sound of a fuller run. The files are built in a scratch folder and swapped
+in together: a failure leaves the last publication whole. `air/sources.json` records where they went and
+which stage they show.
 
 ## Lessons from air
 

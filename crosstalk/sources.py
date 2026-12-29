@@ -13,8 +13,11 @@ starting point of a sources page), and OUTDIR/episode.mp3 (the parts joined, two
 import argparse
 import datetime as dt
 import json
+import os
 import re
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from . import config
@@ -24,7 +27,7 @@ FACT_ID = re.compile(r"[A-Z]+\d*(?:-[0-9A-Z]+[a-z]?)?")
 
 
 def part_no(p):
-    return int(re.sub(r"\D", "", p.stem))
+    return int(SCRIPT_NAME.fullmatch(p.name).group(1))
 
 
 def paragraphs(script):
@@ -50,6 +53,70 @@ def plan_facts(plan_path):
 
 
 RUN_STEPS = ("pressed", "already queued", "ON AIR", "finished", "STOPPED", "run done")
+SCRIPT_NAME = re.compile(r"part([1-9]\d*)\.txt")      # part1.txt, never part1-draft.txt or part1.txt.bak
+OUTPUTS = ("transcript.txt", "facts-used.md", "episode.json", "episode.mp3")
+
+
+def is_run_step(r):
+    step = str(r.get("step") or "")
+    return step in RUN_STEPS or step.startswith("press uncertain")
+
+
+def read_log(ep):
+    """The air log's records, and whether any line couldn't be read (which counts as a sign of a run)."""
+    f = ep / "air" / "air.log"
+    records, broken = [], False
+    if f.exists():
+        for line in f.read_text().splitlines():
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                broken = True
+                continue
+            if isinstance(rec, dict):
+                records.append(rec)
+            else:
+                broken = True
+    return records, broken
+
+
+def join_audio(wavs, dest):
+    inputs = []
+    for w in wavs:
+        inputs += ["-i", str(w)]
+    k = len(wavs)
+    filt = [f"[{i}:a]aresample=24000,aformat=channel_layouts=mono[a{i}]" for i in range(k)]
+    if k == 1:
+        filt.append("[a0]anull[out]")
+    else:
+        inputs += ["-f", "lavfi", "-t", "2", "-i", "anullsrc=r=24000:cl=mono"]
+        filt.append(f"[{k}:a]asplit={k - 1}" + "".join(f"[s{j}]" for j in range(k - 1)))
+        chain = "".join(f"[a{i}][s{i}]" if i < k - 1 else f"[a{i}]" for i in range(k))
+        filt.append(f"{chain}concat=n={2 * k - 1}:v=0:a=1[out]")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filt),
+                    "-map", "[out]", "-ac", "1", "-b:a", "64k", str(dest)], check=True)
+
+
+def publish(out, texts, audio):
+    """Build every file in a scratch folder inside OUT, then swap them in: an error leaves the last
+    publication whole. No audio (or --no-audio) removes an older episode.mp3, so a smaller page never keeps
+    the sound of a bigger one."""
+    out.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=".sources-", dir=out))
+    try:
+        for name, body in texts.items():
+            (tmp / name).write_text(body)
+        if audio:
+            join_audio(audio, tmp / "episode.mp3")
+        for name in OUTPUTS:
+            if (tmp / name).exists():
+                os.replace(tmp / name, out / name)
+            elif name == "episode.mp3":
+                (out / name).unlink(missing_ok=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def mark(ep, out, stage):
@@ -73,53 +140,61 @@ def main(argv=None):
     cfg = config.load(a.config)
     names = {tag: h.get("name", tag.title()) for tag, h in cfg["cast"].items()}
     ep, out = Path(a.episode), Path(a.outdir)
-    out.mkdir(parents=True, exist_ok=True)
-    scripts = sorted(ep.glob("script/part*.txt"), key=part_no)
+    scripts = sorted((x for x in ep.glob("script/part*.txt") if SCRIPT_NAME.fullmatch(x.name)), key=part_no)
     if not scripts:
         raise SystemExit(f"no script/partN.txt under {ep}")
-    air_log = ep / "air" / "air.log"
-    records = []
-    if air_log.exists():
-        for line in air_log.read_text().splitlines():
-            try:
-                rec = json.loads(line) if line.strip() else {}
-            except ValueError:
-                continue
-            records.append(rec if isinstance(rec, dict) else {})
-    # Only the latest run counts, as in `air status`. A log with play records but no "run start" (cut short,
-    # or written by hand) still counts as a run: never treat evidence of air as "before air".
+    title = a.title or f"{cfg['show'].get('name', 'Show')}, {ep.name}"
+    records, broken = read_log(ep)
+    # Only the latest run counts, as in `air status`. Anything that looks like a run happened (a play record,
+    # an uncertain press, a recorded press, a line we can't read) counts as one: never call evidence of air
+    # "before air".
     starts = [i for i, r in enumerate(records) if r.get("step") == "run start"]
     latest = records[starts[-1]:] if starts else records
-    ran = bool(starts) or any(r.get("step") in RUN_STEPS for r in records)
+    ran = bool(starts) or broken or (ep / "air" / "pressed.json").exists() or any(is_run_step(r) for r in records)
     stage = "all parts" if a.all_parts else ("after air" if ran else "before air")
     if stage == "before air":
         print("before air: every part is included, so listeners can check the facts while the show plays. "
               "Run this again after the show: it then keeps only what aired.")
     if stage == "after air":
+        if not any(r.get("step") in ("run done", "STOPPED") for r in latest):
+            raise SystemExit("a run is under way, or was cut off before it logged an end: run sources after the "
+                             "show (--all-parts publishes every part anyway)")
         aired = {r.get("part") for r in latest if r.get("step") == "ON AIR"}
+        have = {part_no(x) for x in scripts}
+        missing = sorted(n for n in aired if n not in have)
+        if missing:
+            raise SystemExit(f"parts {missing} aired but have no script/partN.txt: nothing published")
+        if not aired:
+            publish(out, {"transcript.txt": f"{title}\nThis episode did not air.\n",
+                          "facts-used.md": f"# {title}\n\nThis episode did not air, so there is nothing to source.\n",
+                          "episode.json": json.dumps({"title": title, "aired": False, "parts": []}, indent=1)},
+                    audio=None)
+            mark(ep, out, "did not air")
+            raise SystemExit(f"the latest run put no part on air. The files in {out} now say the episode did not "
+                             "air; if a sources page went up before air, take it down or mark it the same way "
+                             "(--all-parts publishes every part anyway)")
         skipped = [part_no(x) for x in scripts if part_no(x) not in aired]
         if skipped:
             print(f"left out parts {skipped}: the air log never heard them on air (--all-parts to include them)")
         scripts = [x for x in scripts if part_no(x) in aired]
-        if not scripts:
-            mark(ep, out, "did not air")
-            raise SystemExit("the latest run put no part on air: nothing to publish. If a sources page went up "
-                             "before air, take it down or mark it as not aired (--all-parts publishes every part anyway)")
-    title = a.title or f"{cfg['show'].get('name', 'Show')}, {ep.name}"
+    wavs = [ep / "audio" / f"part{part_no(x)}" / "final.wav" for x in scripts]
+    if not a.no_audio:
+        gone = [str(w) for w in wavs if not w.exists()]
+        if gone:
+            raise SystemExit(f"missing recordings: {', '.join(gone)} (or pass --no-audio); nothing published")
     if stage == "before air":
         lines = [title, "Before air: the talk as written for the show. Fact tags are removed.", ""]
         used_md = [f"# Facts in this episode (before air): {title}", ""]
     else:
         lines = [title, "A transcript of the talk only. Fact tags are removed.", ""]
         used_md = [f"# Facts used on air: {title}" if stage == "after air" else f"# Facts in this episode: {title}", ""]
-    data = {"title": title, "parts": []}
-    wavs = []
-    for s in scripts:
-        n = part_no(s)
+    data = {"title": title, "stage": stage, "parts": []}
+    for sc in scripts:
+        n = part_no(sc)
         lines += [f"PART {n}", ""]
         facts = plan_facts(ep / "plans" / f"part{n}.json")
         used, paras = [], []
-        for who, said in paragraphs(s):
+        for who, said in paragraphs(sc):
             for tag in TAG.findall(said):
                 for fid in FACT_ID.findall(tag):
                     if fid not in used:
@@ -130,29 +205,9 @@ def main(argv=None):
         used_md += [f"## Part {n}", ""]
         used_md += [f"- **{fid}**: {facts.get(fid, '(not in the plan: check the script)')}" for fid in used] or ["- none"]
         used_md.append("")
-        wav = ep / "audio" / f"part{n}" / "final.wav"
-        wavs.append(wav)
         data["parts"].append({"n": n, "paras": paras, "facts": used})
-    (out / "transcript.txt").write_text("\n".join(lines))
-    (out / "facts-used.md").write_text("\n".join(used_md))
-    (out / "episode.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
-    if not a.no_audio:
-        missing = [str(w) for w in wavs if not w.exists()]
-        if missing:
-            raise SystemExit(f"missing recordings: {', '.join(missing)} (or pass --no-audio)")
-        inputs = []
-        for w in wavs:
-            inputs += ["-i", str(w)]
-        k = len(wavs)
-        filt = [f"[{i}:a]aresample=24000,aformat=channel_layouts=mono[a{i}]" for i in range(k)]
-        if k == 1:
-            filt.append("[a0]anull[out]")
-        else:
-            inputs += ["-f", "lavfi", "-t", "2", "-i", "anullsrc=r=24000:cl=mono"]
-            filt.append(f"[{k}:a]asplit={k - 1}" + "".join(f"[s{j}]" for j in range(k - 1)))
-            chain = "".join(f"[a{i}][s{i}]" if i < k - 1 else f"[a{i}]" for i in range(k))
-            filt.append(f"{chain}concat=n={2 * k - 1}:v=0:a=1[out]")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filt),
-                        "-map", "[out]", "-ac", "1", "-b:a", "64k", str(out / "episode.mp3")], check=True)
+    publish(out, {"transcript.txt": "\n".join(lines), "facts-used.md": "\n".join(used_md),
+                  "episode.json": json.dumps(data, ensure_ascii=False, indent=1)},
+            audio=None if a.no_audio else wavs)
     mark(ep, out, stage)
     print(f"wrote {out}/transcript.txt, facts-used.md, episode.json" + ("" if a.no_audio else ", episode.mp3"))
