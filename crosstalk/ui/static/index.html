@@ -6,9 +6,9 @@
 <meta name="referrer" content="no-referrer">
 <title>Crosstalk · admin</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/subwave.css">
-<link rel="stylesheet" href="/static/kit.css">
-<script src="/static/app.js" defer></script>
+<link rel="stylesheet" href="/static/subwave.css?v=dev">
+<link rel="stylesheet" href="/static/kit.css?v=dev">
+<script src="/static/app.js?v=dev" defer></script>
 </head>
 <body>
 <div class="shell admin-root">
@@ -82,7 +82,7 @@
         <div class="np">
           <div data-bind="np"><div class="none">connecting…</div></div>
         </div>
-        <div class="hs-strip cols-4">
+        <div class="hs-strip cols-5">
           <div class="hs-cell">
             <div class="hs-head"><div class="hs-lbl"><span class="idx">01</span>Listeners</div></div>
             <div class="hs-read"><span class="hs-v" data-bind="listeners">—</span><span class="hs-u">now</span></div>
@@ -95,8 +95,12 @@
             <div class="hs-head"><div class="hs-lbl"><span class="idx">03</span>Clock</div><div class="hs-sub">station vs here</div></div>
             <div class="hs-read" data-bind="skewRead"><span class="hs-v" data-bind="skew">—</span><span class="hs-u">s</span></div>
           </div>
+          <div class="hs-cell">
+            <div class="hs-head"><div class="hs-lbl"><span class="idx">04</span>To&nbsp;air</div><div class="hs-sub" data-bind="toAirSub">next episode</div></div>
+            <div class="hs-read"><span class="hs-x" data-bind="toAir">—</span></div>
+          </div>
           <div class="hs-cell hs-lamp">
-            <div class="hs-head"><div class="hs-lbl"><span class="idx">04</span>On&nbsp;Air</div><div class="hs-sub">stream</div></div>
+            <div class="hs-head"><div class="hs-lbl"><span class="idx">05</span>On&nbsp;Air</div><div class="hs-sub">stream</div></div>
             <div class="hs-lampbody">
               <div class="hs-bulb" data-bind="bulb"><span class="hs-ring"></span><span class="hs-core"></span></div>
               <div class="hs-lampmeta"><div class="hs-state hs-off" data-bind="state">…</div></div>
@@ -117,29 +121,25 @@
         <div class="steps" data-bind="steps"></div>
       </section>
 
-      <div class="grid2" data-bind="boardRow" hidden>
-        <section class="card">
-          <div class="card-head"><span class="title">Parts</span><span class="sub">the air board</span></div>
-          <div class="table-wrap">
-            <table class="table">
-              <thead><tr><th>#</th><th>Length</th><th>Planned</th><th>Latest</th><th>Pressed</th><th>Heard</th><th>State</th></tr></thead>
-              <tbody data-bind="parts"></tbody>
-            </table>
-          </div>
-        </section>
-        <section class="card">
-          <div class="card-head"><span class="title">Runner</span><span class="sub">air token only</span></div>
-          <div class="card-body">
-            <dl class="kv">
-              <dt>State</dt><dd data-bind="runState">—</dd>
-              <dt>Stop file</dt><dd data-bind="runStop">—</dd>
-              <dt>Show on air</dt><dd data-bind="runShow">—</dd>
-              <dt>Override</dt><dd data-bind="runOverride">—</dd>
-            </dl>
-            <p class="note-text below">Your timer or cron starts the runner before air. Stopping the show leaves the music playing; a part already queued still plays.</p>
-          </div>
-        </section>
-      </div>
+      <section class="card" data-bind="boardRow" hidden>
+        <div class="card-head"><span class="title">Parts</span><span class="sub">the air board</span></div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>#</th><th>Length</th><th>Planned</th><th>Latest</th><th>Pressed</th><th>Heard</th><th>State</th><th>Script</th><th>Listen</th></tr></thead>
+            <tbody data-bind="parts"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" data-bind="runnerRow" hidden>
+        <div class="card-head"><span class="title">Runner</span><span class="sub">air token only · started by your timer or cron before air</span></div>
+        <div class="run-strip">
+          <div><span class="k">State</span><span data-bind="runState">—</span></div>
+          <div><span class="k">Stop file</span><span data-bind="runStop">—</span></div>
+          <div><span class="k">Show on air</span><span data-bind="runShow">—</span></div>
+          <div><span class="k">Override</span><span data-bind="runOverride">—</span></div>
+        </div>
+      </section>
 
       <section class="card" data-bind="activityCard" hidden>
         <div class="card-head"><span class="title">Activity</span><span class="sub">the runner's log and your notes</span></div>
@@ -175,6 +175,20 @@
     <button class="btn ghost" type="button" data-action="noteCancel">Cancel</button>
     <button class="btn solid" type="button" data-action="noteSave">Leave the note</button>
   </div>
+</dialog>
+<dialog class="dialog wide" data-bind="scriptDialog" aria-labelledby="script-title">
+  <div class="bar" id="script-title" data-bind="scriptTitle">Script</div>
+  <div class="body"><pre class="script-text" data-bind="scriptText"></pre></div>
+  <div class="foot"><button class="btn ghost" type="button" data-action="scriptClose">Close</button></div>
+</dialog>
+
+<dialog class="dialog" data-bind="listenDialog" aria-labelledby="listen-title">
+  <div class="bar" id="listen-title" data-bind="listenTitle">Listen</div>
+  <div class="body">
+    <audio controls preload="auto" data-bind="listenAudio"></audio>
+    <p class="note-text">The recording for preview (final.mp3), as the recorder made it. The station levels uploads itself.</p>
+  </div>
+  <div class="foot"><button class="btn ghost" type="button" data-action="listenClose">Close</button></div>
 </dialog>
 <div class="toasts" aria-live="polite"></div>
 </body>

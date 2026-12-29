@@ -257,12 +257,24 @@ def test_pipeline_counts_what_is_in_the_folder(tmp_path):
     rows = air.part_states(cfg, ep, air.episode_status(ep), now=at("2027-01-07", "11:00"))
     st = air.episode_status(ep)
     got = {s["key"]: (s["count"], s["done"]) for s in episodes.pipeline(ep, 2, rows, st)}
-    assert got == {"plan": (2, True), "write": (2, True), "edit": (1, False), "review": (None, False),
-                   "record": (1, False), "upload": (2, True), "air": (0, False), "sources": (None, False)}
+    assert list(got) == ["topics", "plan", "write", "edit", "factcheck", "record", "sources", "upload", "air"]
+    assert got == {"topics": (None, True), "plan": (2, True), "write": (2, True), "edit": (1, False),
+                   "factcheck": (None, False), "record": (1, False), "sources": (None, False), "upload": (2, True),
+                   "air": (0, False)}
     (ep / "review" / "second-opinion.md").write_text("x")
     (ep / "air" / "sources.json").write_text("{}")
     got = {s["key"]: s["done"] for s in episodes.pipeline(ep, 2, rows, st)}
-    assert got["review"] and got["sources"]
+    assert got["factcheck"] and got["sources"]
+
+
+def test_topic_selection_counts_once_plan_md_says_more_than_the_template(tmp_path):
+    from crosstalk import new
+    new.main(["2027-01-07", "--root", str(tmp_path)])
+    ep = tmp_path / "2027-01-07"
+    assert not episodes.topics_chosen(ep)
+    with open(ep / "PLAN.md", "a") as f:
+        f.write("1. The ferry vote (report)\n")
+    assert episodes.topics_chosen(ep)
 
 
 # ---------------------------------------------------------------- the page
@@ -338,7 +350,7 @@ def test_today_reads_the_episode(page):
     code, d = page.req("GET", "/api/ui/today", cookie=cookie)
     assert code == 200 and d["episode"] == today_name() and d["isToday"]
     assert [r["state"] for r in d["parts"]] in (["uploaded", "uploaded"], ["missed", "uploaded"], ["missed", "missed"])
-    assert [s["key"] for s in d["pipeline"]][0] == "plan"
+    assert [s["key"] for s in d["pipeline"]][0] == "topics"
     assert d["runner"] == {"busy": None, "since": None, "stop": False}
     assert d["activity"] == [{"t": "2027-01-07T11:50:00+00:00", "step": "run start", "parts": 2, "air_date": today_name()}]
 
@@ -518,6 +530,77 @@ def test_station_read_carries_the_override(tmp_path):
         p.srv.server_close()
         fake.shutdown()
         fake.server_close()
+
+
+def test_sources_before_air_includes_every_part(tmp_path, capsys):
+    from crosstalk import sources
+    conf = tmp_path / "crosstalk.toml"
+    conf.write_text('[show]\nanchor = "A"\n[cast.A]\nname = "Ann"\n')
+    ep = tmp_path / "2027-01-07"
+    (ep / "script").mkdir(parents=True)
+    (ep / "air").mkdir()
+    for n in (1, 2):
+        (ep / "script" / f"part{n}.txt").write_text(f"A: Part {n} here.\n")
+    (ep / "air" / "air.log").write_text(json.dumps({"step": "uploaded", "part": 1}) + "\n")   # upload logs, no run yet
+    sources.main([str(ep), str(tmp_path / "site"), "--no-audio", "--config", str(conf)])
+    assert "before air" in capsys.readouterr().out
+    text = (tmp_path / "site" / "transcript.txt").read_text()
+    assert "Part 1 here" in text and "Part 2 here" in text
+    with open(ep / "air" / "air.log", "a") as f:                 # after a run: only what aired
+        f.write(json.dumps({"step": "run start"}) + "\n" + json.dumps({"step": "ON AIR", "part": 2}) + "\n")
+    sources.main([str(ep), str(tmp_path / "site"), "--no-audio", "--config", str(conf)])
+    text = (tmp_path / "site" / "transcript.txt").read_text()
+    assert "Part 1 here" not in text and "Part 2 here" in text
+
+
+def test_part_script_and_audio(page):
+    ep = episode(page.root, today_name())
+    (ep / "script").mkdir()
+    (ep / "script" / "part1.txt").write_text("A: Hello.\n")
+    (ep / "audio" / "part2").mkdir(parents=True)
+    (ep / "audio" / "part2" / "final.mp3").write_bytes(b"ID3fake")
+    cookie, _ = page.sign_in()
+    q = f"/api/ui/part?episode={ep.name}"
+    assert page.req("GET", q + "&part=1&kind=script")[0] == 401
+    code, d = page.req("GET", q + "&part=1&kind=script", cookie=cookie)
+    assert code == 200 and d["text"] == "A: Hello.\n"
+    c = http.client.HTTPConnection("127.0.0.1", page.port, timeout=20)
+    c.request("GET", q + "&part=2&kind=audio", headers={"Host": page.auth, "Cookie": cookie})
+    r = c.getresponse()
+    assert r.status == 200 and r.getheader("Content-Type") == "audio/mpeg" and r.read() == b"ID3fake"
+    c.close()
+    for bad in ("&part=2&kind=script", "&part=1&kind=audio", "&part=0&kind=script", "&part=../1&kind=script",
+                "&part=1&kind=plan", "&part=100&kind=script"):
+        assert page.req("GET", q + bad, cookie=cookie)[0] == 404, bad
+    assert page.req("GET", "/api/ui/part?episode=../x&part=1&kind=script", cookie=cookie)[0] == 404
+    rows = page.req("GET", "/api/ui/today", cookie=cookie)[1]["parts"]
+    assert [(r["hasScript"], r["hasAudio"]) for r in rows] == [(True, False), (False, True)]
+
+
+def test_air_at_is_the_first_part_on_the_air_date_in_the_station_zone(page):
+    episode(page.root, today_name())
+    cookie, _ = page.sign_in()
+    d = page.req("GET", "/api/ui/today", cookie=cookie)[1]
+    assert d["airAt"] == int(at(today_name(), "12:00") * 1000)
+
+
+def test_pages_and_scripts_are_never_cached_fonts_are(page):
+    c = http.client.HTTPConnection("127.0.0.1", page.port, timeout=20)
+    for name, want in (("app.js", "no-store"), ("kit.css", "no-store"), ("fonts/fraunces-latin.woff2", "max-age=3600")):
+        c.request("GET", f"/static/{name}", headers={"Host": page.auth})
+        r = c.getresponse()
+        r.read()
+        assert r.getheader("Cache-Control") == want, name
+    c.close()
+
+
+def test_served_pages_tag_their_assets_with_this_start(page):
+    for path, cookie in (("/", None), ("/", page.sign_in()[0])):
+        c = http.client.HTTPConnection("127.0.0.1", page.port, timeout=20)
+        c.request("GET", path, headers={"Host": page.auth, **({"Cookie": cookie} if cookie else {})})
+        html = c.getresponse().read().decode()
+        c.close()
+        assert "?v=dev" not in html and f"?v={page.st.asset_tag}" in html
 
 
 def test_sources_leaves_its_marker(tmp_path):

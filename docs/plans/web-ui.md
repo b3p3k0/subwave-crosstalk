@@ -137,6 +137,14 @@ Review: each card is reviewed by a model from a different vendor before the next
 - **Station strip** gains the schedule override flag (public `/schedule`).
 - Not in U2: who is producing (no file says so yet), Read before air, any button that presses or uploads.
 
+**U2, first hands-on round** (maintainer, 2026-12-29): a To air countdown in the station strip; pipeline steps
+Topic selection (PLAN.md says more than the template, or any plan) and Fact check (was "Second opinion");
+the sources page moves before Upload, because listeners can check the facts while the show plays, and
+`crosstalk sources` now includes every part until a run has started; the parts table spans the page with
+Script and Listen per part (read-only `/api/ui/part`); the runner is its own row. "Parts" stays (Subwave
+already uses "segments" for its own talk segments). Pages and scripts are never cached, and their links carry
+a per-start tag, after a stale cached script left the Note button dead.
+
 **U2 known limits** (from two outside review passes, 2026-12-29):
 
 - The page trusts the episodes folder the way the CLI does: it belongs to the person running the kit. Writes

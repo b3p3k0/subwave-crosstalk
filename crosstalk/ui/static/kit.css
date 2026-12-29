@@ -78,7 +78,7 @@ h1, h2, h3, p { margin: 0; }
 .np .title { font-size: 18px; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; }
 .np .title .artist { font-weight: 600; color: var(--muted); }
 .np .none { font-size: 22px; font-weight: 700; color: var(--muted); }
-.admin-root .hs-strip.cols-4 { display: flex; }
+.admin-root .hs-strip.cols-4, .admin-root .hs-strip.cols-5 { display: flex; }
 
 /* ---- buttons (components/ui/button.tsx) */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 14px;
@@ -152,7 +152,7 @@ h1, h2, h3, p { margin: 0; }
 .table tr:last-child td { border-bottom: 0; }
 .table tr.live td { background: var(--accent-soft); }
 .table td.num { font-family: var(--mono-font); font-size: 12px; white-space: nowrap; }
-.steps { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.steps { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); }
 .step { padding: 12px 12px 14px; border-right: 1px solid var(--separator-strong); display: grid; gap: 4px; align-content: start; }
 .step:last-child { border-right: 0; }
 .step .top { display: flex; align-items: center; gap: 8px; }
@@ -172,6 +172,16 @@ h1, h2, h3, p { margin: 0; }
 .feed .when { font-family: var(--mono-font); font-size: 11px; color: var(--muted); padding-top: 2px; }
 .feed .what { white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.run-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.run-strip > div { display: grid; gap: 4px; padding: 10px 14px; border-right: 1px solid var(--separator-strong); font-size: 13px; min-width: 0; }
+.run-strip > div:last-child { border-right: 0; }
+.run-strip .k { font-size: 9px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: var(--muted); }
+.run-strip .badge { white-space: normal; }
+.script-text { margin: 0; max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--font-sans); font-size: 14px; line-height: 1.65; }
+dialog.dialog.wide { width: min(760px, calc(100vw - 32px)); }
+.dialog audio { width: 100%; }
+
 /* ---- dialogs (ui/alert-dialog.tsx, ui/dialog.tsx), on the native <dialog> */
 dialog.dialog { width: min(460px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--ink); background: var(--bg); color: var(--ink); }
 dialog.dialog::backdrop { background: color-mix(in oklab, var(--ink) 35%, transparent); }
@@ -190,8 +200,9 @@ dialog.dialog::backdrop { background: color-mix(in oklab, var(--ink) 35%, transp
   .rail-ver { display: none; }
   .content { padding: 16px; }
   .np { grid-template-columns: 1fr; }
-  .admin-root .hs-strip.cols-4 { display: grid; grid-template-columns: 1fr 1fr; }
+  .admin-root .hs-strip.cols-4, .admin-root .hs-strip.cols-5 { display: grid; grid-template-columns: 1fr 1fr; }
+  .run-strip { grid-template-columns: 1fr 1fr; }
   .grid2 { grid-template-columns: 1fr; }
   .steps { grid-template-columns: repeat(2, 1fr); }
 }
-@media (min-width: 861px) and (max-width: 1200px) { .steps { grid-template-columns: repeat(4, 1fr); } .grid2 { grid-template-columns: 1fr; } }
+@media (min-width: 861px) and (max-width: 1200px) { .steps { grid-template-columns: repeat(5, 1fr); } .grid2 { grid-template-columns: 1fr; } }

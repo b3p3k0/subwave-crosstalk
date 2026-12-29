@@ -70,25 +70,41 @@ def _files(ep, pattern, n_parts, rx):
     return len(found)
 
 
+def topics_chosen(ep):
+    """Topic selection has no file of its own: count it done once PLAN.md says more than `crosstalk new`'s
+    template, or once any part has a plan."""
+    plan = Path(ep) / "PLAN.md"
+    try:
+        text = plan.read_text(encoding="utf-8", errors="replace") if plan.is_file() else ""
+    except OSError:
+        text = ""
+    body = [l for l in text.splitlines() if l.strip() and not l.startswith("# Episode ")
+            and not l.startswith("Lineup, part jobs and lengths")]
+    return bool(body)
+
+
 def pipeline(ep, n_parts, rows, status):
-    """The steps the kit can see in the folder, each with how many parts have reached it. The upload count
-    comes from the same status read as the parts table. Picking stories and research are the producer's
-    own work: no file says when they are done."""
+    """The steps the kit can see in the folder, in the order a show is made, each with how many parts have
+    reached it. The sources page comes before air, so listeners can check the facts while the show plays.
+    The upload count comes from the same status read as the parts table."""
     ep = Path(ep)
     st = status or {}
     uploaded = len((st.get("uploaded") or st.get("archived") or {}).get("parts") or [])
     review = ep / "review"
+    planned = _files(ep, "plans/part*.json", n_parts, re.compile(r"plans/part([1-9]\d*)\.json"))
     counts = [
-        ("plan", "Plan", _files(ep, "plans/part*.json", n_parts, re.compile(r"plans/part([1-9]\d*)\.json"))),
+        ("topics", "Topic selection", None),
+        ("plan", "Plan", planned),
         ("write", "Write", _files(ep, "writing/part*-s*.txt", n_parts, re.compile(r"writing/part([1-9]\d*)-s-?\d+\.txt"))),
         ("edit", "Edit", _files(ep, "script/part*.txt", n_parts, re.compile(r"script/part([1-9]\d*)\.txt"))),
-        ("review", "Second opinion", None),
+        ("factcheck", "Fact check", None),
         ("record", "Record", _files(ep, "audio/part*/upload.*", n_parts, re.compile(r"audio/part([1-9]\d*)/upload\.(flac|mp3)"))),
+        ("sources", "Sources page", None),
         ("upload", "Upload", min(uploaded, n_parts)),
         ("air", "On air", sum(1 for r in rows if r["state"] == "finished")),
-        ("sources", "Sources page", None),
     ]
-    flags = {"review": review.is_dir() and any(f.is_file() for f in review.iterdir()),
+    flags = {"topics": planned > 0 or topics_chosen(ep),
+             "factcheck": review.is_dir() and any(f.is_file() for f in review.iterdir()),
              "sources": (ep / "air" / "sources.json").is_file()}
     out = []
     for key, label, count in counts:

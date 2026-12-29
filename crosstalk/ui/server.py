@@ -32,6 +32,7 @@ COOKIE = "crosstalk_session"
 SESSION_SECONDS = 12 * 3600
 MAX_BODY = 16384
 MAX_NOTE = 2000
+MAX_AUDIO = 64 * 1024 * 1024
 EVENT_FIELDS = ("t", "step", "part", "parts", "air_date", "reason", "note", "error")
 MAX_THREADS = 32
 READ_TIMEOUT = 15
@@ -221,6 +222,9 @@ class State:
         self.checking = threading.BoundedSemaphore(2)   # scrypt is slow on purpose: two checks at a time
         self.lock = threading.Lock()
         self.version = version()
+        # Asset links carry this tag, new at every start: a browser can never pair a fresh page with an old
+        # script it kept from an earlier run.
+        self.asset_tag = f"{self.version or 'dev'}-{int(time.time())}"
         self.plain_lan = not self.loopback   # no TLS here: off this machine, everything travels in the clear
 
     def new_session(self):
@@ -375,12 +379,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path is None:
             return self._error(400, "could not read the request")
         if path == "/":
-            return self._static("index.html" if self._signed_in() else "signin.html")
+            return self._page("index.html" if self._signed_in() else "signin.html")
         if path.startswith("/static/"):
             name = path[len("/static/"):]
             if name.endswith(".html"):          # the pages are served at / only, after the sign-in check
                 return self._error(404, "not found")
-            return self._static(name, cache=True)
+            return self._static(name, cache=name.endswith(".woff2"))   # pages and scripts always fresh
         if path == "/api/ui/session":
             s = self._signed_in()
             out = {"signedIn": bool(s), "needLogin": self.st.need_login, "plainLan": self._plain_http(),
@@ -393,6 +397,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._station()
         if path == "/api/ui/today":
             return self._today()
+        if path == "/api/ui/part":
+            return self._part()
         return self._error(404, "not found")
 
     def do_POST(self):
@@ -524,6 +530,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             out["error"] = f"Can't read this episode's air folder: {self._plain(e)}"
             return out
         h = st["holder"]
+        out["airAt"] = self._air_at(ep.name, ac)
+        for r in rows:
+            r["hasScript"] = (ep / "script" / f"part{r['part']}.txt").is_file()
+            r["hasAudio"] = self._audio_of(ep, r["part"]) is not None
         out.update(parts=rows,
                    runner={"busy": h["what"] if h else None, "since": h["since"] if h else None, "stop": st["stop"]},
                    activity=[{k: self._scrub(e[k]) if isinstance(e[k], str) else e[k] for k in EVENT_FIELDS if k in e}
@@ -537,6 +547,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError as e:
             out["notes"], out["error"] = [], f"Can't read NOTES.md: {self._plain(e)}"
         return out
+
+    @staticmethod
+    def _air_at(name, ac):
+        """When the first part is planned, in epoch ms, on the episode's air date in the station's zone."""
+        try:
+            h, m, *sec = (int(x) for x in ac["times"][0].split(":"))
+            when = dt.datetime.combine(dt.date.fromisoformat(name), dt.time(h, m, sec[0] if sec else 0), ac["tz"])
+            return int(when.timestamp() * 1000)
+        except (IndexError, ValueError):
+            return None
+
+    @staticmethod
+    def _audio_of(ep, n):
+        for name, ctype in (("final.mp3", "audio/mpeg"), ("upload.flac", "audio/flac"), ("upload.mp3", "audio/mpeg")):
+            f = ep / "audio" / f"part{n}" / name
+            if f.is_file():
+                return f, ctype
+        return None
+
+    def _part(self):
+        """One part's script (as text) or its recording, for the page's Script and Listen buttons. Read only."""
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        ep = episodes.by_name(self.st.episodes, (q.get("episode") or [""])[0])
+        n, kind = (q.get("part") or [""])[0], (q.get("kind") or [""])[0]
+        if not ep or not re.fullmatch(r"[1-9]\d?", n) or kind not in ("script", "audio"):
+            return self._error(404, "not found")
+        if kind == "script":
+            f = ep / "script" / f"part{n}.txt"
+            if not f.is_file():
+                return self._error(404, "no script for this part yet")
+            return self._send(200, {"part": int(n), "text": f.read_text(encoding="utf-8", errors="replace")[:200_000]})
+        found = self._audio_of(ep, n)
+        if not found or found[0].stat().st_size > MAX_AUDIO:
+            return self._error(404, "no recording for this part yet")
+        return self._send(200, found[0].read_bytes(), found[1], extra={"Accept-Ranges": "none"})
 
     def _episode(self, body):
         return episodes.by_name(self.st.episodes, body.get("episode"))
@@ -580,6 +627,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError as e:
             return self._error(409, f"couldn't write NOTES.md: {self._plain(e)}")
         return self._send(200, {"ok": True, "message": "Note left for the producer in NOTES.md."})
+
+    def _page(self, name):
+        html = (STATIC / name).read_bytes().replace(b"?v=dev", f"?v={self.st.asset_tag}".encode())
+        return self._send(200, html, TYPES[".html"])
 
     def _static(self, name, cache=False):
         p = (STATIC / name).resolve()

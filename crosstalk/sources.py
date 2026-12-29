@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""After air: a transcript, a joined recording, and the list of facts each part actually used.
+"""Before air or after: a transcript, a joined recording, and the list of facts each part used. Before any run
+every part is included (publish it before the show, so listeners can check the facts as it plays); after a
+run, only the parts the air log heard on air (--all-parts for every part).
 
   python3 -m crosstalk sources EPISODE_DIR OUTDIR [--title "Show, Friday 18 December"]
 
@@ -64,12 +66,19 @@ def main(argv=None):
     if not scripts:
         raise SystemExit(f"no script/partN.txt under {ep}")
     air_log = ep / "air" / "air.log"
-    if air_log.exists() and not a.all_parts:
-        aired = set()
+    records = []
+    if air_log.exists():
         for line in air_log.read_text().splitlines():
-            rec = json.loads(line) if line.strip() else {}
-            if rec.get("step") == "ON AIR":
-                aired.add(rec.get("part"))
+            try:
+                rec = json.loads(line) if line.strip() else {}
+            except ValueError:
+                continue
+            records.append(rec if isinstance(rec, dict) else {})
+    ran = any(r.get("step") == "run start" for r in records)
+    if not ran and not a.all_parts:
+        print("before air: every part is included, so listeners can check the facts while the show plays")
+    if ran and not a.all_parts:
+        aired = {r.get("part") for r in records if r.get("step") == "ON AIR"}
         skipped = [part_no(x) for x in scripts if part_no(x) not in aired]
         if skipped:
             print(f"left out parts {skipped}: the air log never heard them on air (--all-parts to include them)")

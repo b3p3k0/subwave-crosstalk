@@ -217,7 +217,8 @@ function renderToday(d) {
       : `No episode folder for today (${d.today || "?"}) or later in the folder "${folder}". `
         + `Make one with: python3 -m crosstalk new YYYY-MM-DD --root <the path to "${folder}">`);
     show("nothing", true);
-    ["pipelineCard", "boardRow", "activityCard"].forEach((n) => show(n, false));
+    ["pipelineCard", "boardRow", "runnerRow", "activityCard"].forEach((n) => show(n, false));
+    renderCountdown();
     return;
   }
   show("nothing", false);
@@ -226,7 +227,8 @@ function renderToday(d) {
     ? "Today's episode, from plan to air. Send the producer a note at any time, and stop the show if you need to."
     : `The next episode to air. There is none today (${d.today}).`);
   const have = Array.isArray(d.parts);
-  ["pipelineCard", "boardRow", "activityCard"].forEach((n) => show(n, have));
+  ["pipelineCard", "boardRow", "runnerRow", "activityCard"].forEach((n) => show(n, have));
+  renderCountdown();
   if (!have) return;
   renderSteps(d.pipeline || []);
   renderParts(d.parts);
@@ -260,8 +262,75 @@ function renderParts(rows) {
     const st = el("td");
     st.appendChild(badge(label, kind, r.state === "on air" || r.state === "pressed"));
     tr.appendChild(st);
+    tr.appendChild(partButton(r.hasScript, "Script", () => openScript(r.part)));
+    tr.appendChild(partButton(r.hasAudio, "Listen", () => openListen(r.part)));
     body.appendChild(tr);
   }
+}
+
+function partButton(have, label, onClick) {
+  const td = el("td");
+  if (!have) {
+    td.appendChild(el("span", "note-text", "—"));
+    return td;
+  }
+  const b = el("button", "btn sm", label);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  td.appendChild(b);
+  return td;
+}
+
+function partUrl(n, kind) {
+  return `/api/ui/part?episode=${encodeURIComponent(today.episode)}&part=${n}&kind=${kind}`;
+}
+
+async function openScript(n) {
+  const d = $("scriptDialog");
+  text("scriptTitle", `Part ${n} · script · ${longDate(today.episode)}`);
+  text("scriptText", "loading…");
+  d.showModal();
+  try {
+    text("scriptText", (await api(partUrl(n, "script"))).text);
+  } catch (e) {
+    text("scriptText", `Can't read the script: ${e.message}`);
+  }
+}
+
+function openListen(n) {
+  const d = $("listenDialog");
+  const a = $("listenAudio");
+  text("listenTitle", `Part ${n} · listen · ${longDate(today.episode)}`);
+  a.src = partUrl(n, "audio");
+  d.showModal();
+  a.play().catch(() => {});      // the browser may want a click on the player first
+}
+
+// ---- the countdown to the next episode's first part
+
+function span(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  if (d) return `${d} d ${h} h`;
+  if (h) return `${h} h ${String(m).padStart(2, "0")} min`;
+  return `${m}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function renderCountdown() {
+  const d = today;
+  if (!d || !d.episode || !d.airAt) {
+    text("toAir", "—");
+    text("toAirSub", "next episode");
+    return;
+  }
+  const rows = d.parts || [];
+  const done = rows.length && rows.every((r) => ["finished", "not in upload", "removed", "missed", "stopped"].includes(r.state))
+    && rows.some((r) => r.state === "finished");
+  const left = d.airAt - Date.now();
+  text("toAirSub", `first part ${clockOf(d.airAt)}`);
+  if (done) text("toAir", "Aired");
+  else if (left > 0) text("toAir", `in ${span(left)}`);
+  else text("toAir", rows.some((r) => ["on air", "pressed", "pressing"].includes(r.state)) ? "On air now" : "Under way");
 }
 
 function renderRunner() {
@@ -350,12 +419,16 @@ function poll() {
   read("today", "/api/ui/today", renderToday, stale);
 }
 
+let ticker = null;
+
 function schedule() {
   clearInterval(timer);
-  timer = null;
+  clearInterval(ticker);
+  timer = ticker = null;
   if (document.visibilityState === "visible") {
     poll();
     timer = setInterval(poll, 3000);
+    ticker = setInterval(renderCountdown, 1000);
   }
 }
 
@@ -399,6 +472,15 @@ function wireDialogs() {
     $("noteText").focus();
   });
   act("noteCancel").addEventListener("click", () => noteD.close());
+  act("scriptClose").addEventListener("click", () => $("scriptDialog").close());
+  const listenD = $("listenDialog");
+  act("listenClose").addEventListener("click", () => listenD.close());
+  listenD.addEventListener("close", () => {        // stop the preview when the dialog goes, however it goes
+    const a = $("listenAudio");
+    a.pause();
+    a.removeAttribute("src");
+    a.load();
+  });
   act("noteSave").addEventListener("click", async () => {
     const t = $("noteText").value;
     if (!t.trim()) {
