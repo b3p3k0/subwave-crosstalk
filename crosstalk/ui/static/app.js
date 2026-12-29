@@ -244,7 +244,7 @@ function renderSteps(steps) {
     const cell = el("div", `step${s.done ? " done" : ""}${partway ? " part" : ""}`);
     const top = el("div", "top");
     top.append(el("span", "mark", s.done ? "✓" : partway ? "…" : ""), el("span", "n", String(i + 1).padStart(2, "0")));
-    const count = s.of ? `${s.count} of ${s.of} parts` : s.done ? "done" : "not yet";
+    const count = s.of ? `${s.count} of ${s.of} parts` : (s.note || (s.done ? "done" : "not yet"));
     cell.append(top, el("div", "name", s.label), el("div", "count", count));
     box.appendChild(cell);
   });
@@ -285,22 +285,29 @@ function partUrl(n, kind) {
   return `/api/ui/part?episode=${encodeURIComponent(today.episode)}&part=${n}&kind=${kind}`;
 }
 
+let scriptAsk = 0;      // a slow answer for an earlier part must not land in a newer dialog
+
 async function openScript(n) {
   const d = $("scriptDialog");
+  const ask = ++scriptAsk;
   text("scriptTitle", `Part ${n} · script · ${longDate(today.episode)}`);
   text("scriptText", "loading…");
   d.showModal();
   try {
-    text("scriptText", (await api(partUrl(n, "script"))).text);
+    const r = await api(partUrl(n, "script"));
+    if (ask === scriptAsk) text("scriptText", r.text + (r.truncated ? "\n\n[… the rest is too long to show here]" : ""));
   } catch (e) {
-    text("scriptText", `Can't read the script: ${e.message}`);
+    if (ask === scriptAsk) text("scriptText", `Can't read the script: ${e.message}`);
   }
 }
 
 function openListen(n) {
   const d = $("listenDialog");
   const a = $("listenAudio");
+  const row = (today.parts || []).find((r) => r.part === n) || {};
   text("listenTitle", `Part ${n} · listen · ${longDate(today.episode)}`);
+  text("listenNote", `Playing ${row.audioName || "the recording"} from this machine, as the recorder made it. `
+    + "The station levels uploads itself.");
   a.src = partUrl(n, "audio");
   d.showModal();
   a.play().catch(() => {});      // the browser may want a click on the player first
@@ -323,14 +330,20 @@ function renderCountdown() {
     text("toAirSub", "next episode");
     return;
   }
-  const rows = d.parts || [];
-  const done = rows.length && rows.every((r) => ["finished", "not in upload", "removed", "missed", "stopped"].includes(r.state))
-    && rows.some((r) => r.state === "finished");
+  const rows = (d.parts || []).filter((r) => r.state !== "not in upload");
+  const has = (...states) => rows.some((r) => states.includes(r.state));
+  const all = (...states) => rows.length > 0 && rows.every((r) => states.includes(r.state));
   const left = d.airAt - Date.now();
   text("toAirSub", `first part ${clockOf(d.airAt)}`);
-  if (done) text("toAir", "Aired");
-  else if (left > 0) text("toAir", `in ${span(left)}`);
-  else text("toAir", rows.some((r) => ["on air", "pressed", "pressing"].includes(r.state)) ? "On air now" : "Under way");
+  let label;
+  if (has("on air")) label = "On air now";
+  else if (has("pressing", "pressed")) label = "Starting: queued";
+  else if (has("uncertain", "not heard")) label = "Check the board";
+  else if (all("finished", "removed") && has("finished")) label = "Aired";
+  else if (has("stopped", "missed", "heard")) label = has("finished", "heard") ? "Stopped partway" : "Didn't air";
+  else if (left > 0) label = `in ${span(left)}`;
+  else label = has("finished") ? "Between parts" : "Due now";
+  text("toAir", label);
 }
 
 function renderRunner() {

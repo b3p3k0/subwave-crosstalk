@@ -49,6 +49,18 @@ def plan_facts(plan_path):
     return facts
 
 
+RUN_STEPS = ("pressed", "already queued", "ON AIR", "finished", "STOPPED", "run done")
+
+
+def mark(ep, out, stage):
+    """air/sources.json: where the page went and which stage it shows (before air, after air, all parts, or
+    did not air). The web page reads it for the pipeline."""
+    (ep / "air").mkdir(exist_ok=True)
+    (ep / "air" / "sources.json").write_text(json.dumps(
+        {"out": str(out.resolve()), "stage": stage,
+         "at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}) + "\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="crosstalk sources")
     ap.add_argument("episode")
@@ -74,20 +86,32 @@ def main(argv=None):
             except ValueError:
                 continue
             records.append(rec if isinstance(rec, dict) else {})
-    ran = any(r.get("step") == "run start" for r in records)
-    if not ran and not a.all_parts:
-        print("before air: every part is included, so listeners can check the facts while the show plays")
-    if ran and not a.all_parts:
-        aired = {r.get("part") for r in records if r.get("step") == "ON AIR"}
+    # Only the latest run counts, as in `air status`. A log with play records but no "run start" (cut short,
+    # or written by hand) still counts as a run: never treat evidence of air as "before air".
+    starts = [i for i, r in enumerate(records) if r.get("step") == "run start"]
+    latest = records[starts[-1]:] if starts else records
+    ran = bool(starts) or any(r.get("step") in RUN_STEPS for r in records)
+    stage = "all parts" if a.all_parts else ("after air" if ran else "before air")
+    if stage == "before air":
+        print("before air: every part is included, so listeners can check the facts while the show plays. "
+              "Run this again after the show: it then keeps only what aired.")
+    if stage == "after air":
+        aired = {r.get("part") for r in latest if r.get("step") == "ON AIR"}
         skipped = [part_no(x) for x in scripts if part_no(x) not in aired]
         if skipped:
             print(f"left out parts {skipped}: the air log never heard them on air (--all-parts to include them)")
         scripts = [x for x in scripts if part_no(x) in aired]
         if not scripts:
-            raise SystemExit("the air log shows no part on air; nothing to publish (--all-parts to override)")
+            mark(ep, out, "did not air")
+            raise SystemExit("the latest run put no part on air: nothing to publish. If a sources page went up "
+                             "before air, take it down or mark it as not aired (--all-parts publishes every part anyway)")
     title = a.title or f"{cfg['show'].get('name', 'Show')}, {ep.name}"
-    lines = [title, "A transcript of the talk only. Fact tags are removed.", ""]
-    used_md = [f"# Facts used on air: {title}", ""]
+    if stage == "before air":
+        lines = [title, "Before air: the talk as written for the show. Fact tags are removed.", ""]
+        used_md = [f"# Facts in this episode (before air): {title}", ""]
+    else:
+        lines = [title, "A transcript of the talk only. Fact tags are removed.", ""]
+        used_md = [f"# Facts used on air: {title}" if stage == "after air" else f"# Facts in this episode: {title}", ""]
     data = {"title": title, "parts": []}
     wavs = []
     for s in scripts:
@@ -130,7 +154,5 @@ def main(argv=None):
             filt.append(f"{chain}concat=n={2 * k - 1}:v=0:a=1[out]")
         subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filt),
                         "-map", "[out]", "-ac", "1", "-b:a", "64k", str(out / "episode.mp3")], check=True)
-    (ep / "air").mkdir(exist_ok=True)
-    (ep / "air" / "sources.json").write_text(json.dumps(
-        {"out": str(out.resolve()), "at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}) + "\n")
+    mark(ep, out, stage)
     print(f"wrote {out}/transcript.txt, facts-used.md, episode.json" + ("" if a.no_audio else ", episode.mp3"))

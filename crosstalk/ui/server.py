@@ -33,6 +33,7 @@ SESSION_SECONDS = 12 * 3600
 MAX_BODY = 16384
 MAX_NOTE = 2000
 MAX_AUDIO = 64 * 1024 * 1024
+MAX_SCRIPT = 200_000
 EVENT_FIELDS = ("t", "step", "part", "parts", "air_date", "reason", "note", "error")
 MAX_THREADS = 32
 READ_TIMEOUT = 15
@@ -224,7 +225,7 @@ class State:
         self.version = version()
         # Asset links carry this tag, new at every start: a browser can never pair a fresh page with an old
         # script it kept from an earlier run.
-        self.asset_tag = f"{self.version or 'dev'}-{int(time.time())}"
+        self.asset_tag = secrets.token_hex(6)      # opaque: says nothing about the code it serves
         self.plain_lan = not self.loopback   # no TLS here: off this machine, everything travels in the clear
 
     def new_session(self):
@@ -532,8 +533,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         h = st["holder"]
         out["airAt"] = self._air_at(ep.name, ac)
         for r in rows:
-            r["hasScript"] = (ep / "script" / f"part{r['part']}.txt").is_file()
-            r["hasAudio"] = self._audio_of(ep, r["part"]) is not None
+            r["hasScript"] = self._inside(ep, ep / "script" / f"part{r['part']}.txt")
+            audio = self._audio_of(ep, r["part"])
+            r["hasAudio"] = audio is not None
+            r["audioName"] = audio[0].name if audio else None
         out.update(parts=rows,
                    runner={"busy": h["what"] if h else None, "since": h["since"] if h else None, "stop": st["stop"]},
                    activity=[{k: self._scrub(e[k]) if isinstance(e[k], str) else e[k] for k in EVENT_FIELDS if k in e}
@@ -559,10 +562,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None
 
     @staticmethod
-    def _audio_of(ep, n):
+    def _inside(ep, f):
+        """F is a plain file inside the episode folder, reached without links."""
+        try:
+            real, root = f.resolve(strict=True), ep.resolve(strict=True)
+        except OSError:
+            return False
+        return root in real.parents and real == f.absolute() and f.is_file()
+
+    @classmethod
+    def _audio_of(cls, ep, n):
+        """The preview recording the page can play, if one is there and not too big."""
         for name, ctype in (("final.mp3", "audio/mpeg"), ("upload.flac", "audio/flac"), ("upload.mp3", "audio/mpeg")):
             f = ep / "audio" / f"part{n}" / name
-            if f.is_file():
+            if cls._inside(ep, f) and f.stat().st_size <= MAX_AUDIO:
                 return f, ctype
         return None
 
@@ -577,13 +590,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(404, "not found")
         if kind == "script":
             f = ep / "script" / f"part{n}.txt"
-            if not f.is_file():
+            if not self._inside(ep, f):
                 return self._error(404, "no script for this part yet")
-            return self._send(200, {"part": int(n), "text": f.read_text(encoding="utf-8", errors="replace")[:200_000]})
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                text = fh.read(MAX_SCRIPT + 1)
+            return self._send(200, {"part": int(n), "text": text[:MAX_SCRIPT], "truncated": len(text) > MAX_SCRIPT})
         found = self._audio_of(ep, n)
-        if not found or found[0].stat().st_size > MAX_AUDIO:
+        if not found:
             return self._error(404, "no recording for this part yet")
-        return self._send(200, found[0].read_bytes(), found[1], extra={"Accept-Ranges": "none"})
+        return self._stream(found[0], found[1])
+
+    def _stream(self, f, ctype):
+        """Send a file in chunks: never the whole recording in memory, and no body for HEAD."""
+        with open(f, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            self._headers(200, ctype, size, {"Accept-Ranges": "none", "Content-Disposition": "inline"})
+            if self.command == "HEAD":
+                return
+            left = size
+            while left > 0:
+                chunk = fh.read(min(65536, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
 
     def _episode(self, body):
         return episodes.by_name(self.st.episodes, body.get("episode"))

@@ -2,7 +2,7 @@
 
 You've been asked to set up or produce a news round table on a Subwave radio station. Read the README once to see how we put the show together.
 
-Once you're set up, follow "Running it every day" in the README. Produce the episode the afternoon before it airs. Check it again the morning of the show and publish the sources after it's aired. Cron and the air token take care of putting it on air, so you don't need to be awake for that. Your operator will listen and give you notes to work into the next show.
+Once you're set up, follow "Running it every day" in the README. Produce the episode the afternoon before it airs. Check it again the morning of the show and publish the sources before it airs, so listeners can check the facts while it plays; after the show, run `sources` again so the page matches what aired. Cron and the air token take care of putting it on air, so you don't need to be awake for that. Your operator will listen and give you notes to work into the next show.
 
 Run every command from the root of the repository, where `crosstalk.toml` lives. All paths below start there.
 
@@ -79,7 +79,9 @@ Start about a day before air. Any earlier and the news has too much time to chan
 
 10. Run `air run --dry-run episodes/DATE` first; it checks once and returns, and plays nothing. Once your operator gives the go-ahead, run `air upload episodes/DATE`, then the dry run again to confirm the parts arrived. Cron runs the show with `air run --today episodes`. On the morning of the show, re-check the facts you marked as likely to change. If one changed or you found an error, fix the script and render again. Ask before uploading the replacement parts. The upload replaces the old parts, and the kit refuses it while a run holds the episode.
 
-11. After the show, read `air/air.log`. Did every part go `ON AIR` and say `finished`? Run `air cleanup` after every show so nothing stays in the jingle library. Then run `sources` and publish the transcript and the sources page, marking any single-source fact.
+11. Before the show, once the parts are recorded, run `sources` and publish the transcript and the sources page, marking any single-source fact. Before any run it includes every part and says so.
+
+12. After the show, read `air/air.log`. Did every part go `ON AIR` and say `finished`? Run `air cleanup` after every show so nothing stays in the jingle library. Then run `sources` again: after a run it keeps only the parts that aired. Republish, and if nothing aired, take the page down or mark it as not aired.
 
 ## When something goes wrong
 

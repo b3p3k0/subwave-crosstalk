@@ -6,6 +6,7 @@ import datetime as dt
 import http.client
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -553,6 +554,97 @@ def test_sources_before_air_includes_every_part(tmp_path, capsys):
     assert "Part 1 here" not in text and "Part 2 here" in text
 
 
+def sources_ep(tmp_path, log):
+    conf = tmp_path / "crosstalk.toml"
+    conf.write_text('[show]\nanchor = "A"\n[cast.A]\nname = "Ann"\n')
+    ep = tmp_path / "2027-01-07"
+    (ep / "script").mkdir(parents=True)
+    (ep / "air").mkdir()
+    for n in (1, 2):
+        (ep / "script" / f"part{n}.txt").write_text(f"A: Part {n} here.\n")
+    (ep / "air" / "air.log").write_text("".join(json.dumps(r) + "\n" for r in log))
+    return conf, ep
+
+
+def run_sources(tmp_path, conf, ep, *extra):
+    from crosstalk import sources
+    sources.main([str(ep), str(tmp_path / "site"), "--no-audio", "--config", str(conf), *extra])
+    return (tmp_path / "site" / "transcript.txt").read_text(), json.loads((ep / "air" / "sources.json").read_text())
+
+
+def test_sources_play_records_without_a_run_start_still_count_as_a_run(tmp_path):
+    conf, ep = sources_ep(tmp_path, [{"step": "ON AIR", "part": 2}])
+    text, marker = run_sources(tmp_path, conf, ep)
+    assert "Part 1 here" not in text and "Part 2 here" in text and marker["stage"] == "after air"
+
+
+def test_sources_reads_only_the_latest_run(tmp_path):
+    conf, ep = sources_ep(tmp_path, [{"step": "run start"}, {"step": "ON AIR", "part": 1},
+                                     {"step": "run start"}, {"step": "ON AIR", "part": 2}])
+    text, _ = run_sources(tmp_path, conf, ep)
+    assert "Part 1 here" not in text and "Part 2 here" in text
+
+
+def test_sources_when_nothing_aired_says_take_the_page_down(tmp_path):
+    conf, ep = sources_ep(tmp_path, [])
+    text, marker = run_sources(tmp_path, conf, ep)                        # before air: everything
+    assert marker["stage"] == "before air" and "Before air" in text
+    assert "before air" in (tmp_path / "site" / "facts-used.md").read_text().lower()
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write(json.dumps({"step": "run start"}) + "\n" + json.dumps({"step": "STOPPED", "reason": "STOP file"}) + "\n")
+    with pytest.raises(SystemExit, match="take it down"):
+        run_sources(tmp_path, conf, ep)
+    marker = json.loads((ep / "air" / "sources.json").read_text())
+    assert marker["stage"] == "did not air"
+    rows = air.part_states(cfg_for(tmp_path), ep, air.episode_status(ep), now=at("2027-01-07", "13:00"))
+    src = [s for s in episodes.pipeline(ep, 2, rows, air.episode_status(ep)) if s["key"] == "sources"][0]
+    assert not src["done"] and "take the page down" in src["note"]
+
+
+def test_pipeline_asks_for_sources_again_after_a_run(tmp_path):
+    conf, ep = sources_ep(tmp_path, [])
+    run_sources(tmp_path, conf, ep)
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write(json.dumps({"step": "run start"}) + "\n")
+    st = air.episode_status(ep)
+    src = [s for s in episodes.pipeline(ep, 2, [], st) if s["key"] == "sources"][0]
+    assert src["done"] and "again after the show" in src["note"]
+
+
+def test_part_reads_refuse_links_out_of_the_episode(page, tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("password=hunter2")
+    ep = episode(page.root, today_name())
+    (ep / "script").mkdir()
+    (ep / "script" / "part1.txt").symlink_to(secret)
+    (ep / "audio").mkdir()
+    (ep / "audio" / "part2").symlink_to(tmp_path)
+    (tmp_path / "final.mp3").write_bytes(b"x")
+    cookie, _ = page.sign_in()
+    q = f"/api/ui/part?episode={ep.name}"
+    assert page.req("GET", q + "&part=1&kind=script", cookie=cookie)[0] == 404
+    assert page.req("GET", q + "&part=2&kind=audio", cookie=cookie)[0] == 404
+    rows = page.req("GET", "/api/ui/today", cookie=cookie)[1]["parts"]
+    assert [(r["hasScript"], r["hasAudio"]) for r in rows] == [(False, False), (False, False)]
+
+
+def test_part_audio_head_has_no_body_and_long_scripts_say_so(page, monkeypatch):
+    ep = episode(page.root, today_name())
+    (ep / "audio" / "part1").mkdir(parents=True)
+    (ep / "audio" / "part1" / "final.mp3").write_bytes(b"A" * 200_000)
+    (ep / "script").mkdir()
+    (ep / "script" / "part1.txt").write_text("x" * 10)
+    monkeypatch.setattr(ui, "MAX_SCRIPT", 5)
+    cookie, _ = page.sign_in()
+    c = http.client.HTTPConnection("127.0.0.1", page.port, timeout=20)
+    c.request("HEAD", f"/api/ui/part?episode={ep.name}&part=1&kind=audio", headers={"Host": page.auth, "Cookie": cookie})
+    r = c.getresponse()
+    assert r.status == 200 and r.getheader("Content-Length") == "200000" and r.read() == b""
+    c.close()
+    d = page.req("GET", f"/api/ui/part?episode={ep.name}&part=1&kind=script", cookie=cookie)[1]
+    assert d["text"] == "xxxxx" and d["truncated"] is True
+
+
 def test_part_script_and_audio(page):
     ep = episode(page.root, today_name())
     (ep / "script").mkdir()
@@ -600,7 +692,8 @@ def test_served_pages_tag_their_assets_with_this_start(page):
         c.request("GET", path, headers={"Host": page.auth, **({"Cookie": cookie} if cookie else {})})
         html = c.getresponse().read().decode()
         c.close()
-        assert "?v=dev" not in html and f"?v={page.st.asset_tag}" in html
+        tags = set(re.findall(r'\?v=([^"]+)"', html))
+        assert tags == {page.st.asset_tag} and re.fullmatch(r"[0-9a-f]{12}", page.st.asset_tag)
 
 
 def test_sources_leaves_its_marker(tmp_path):

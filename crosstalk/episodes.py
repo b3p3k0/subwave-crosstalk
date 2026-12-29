@@ -4,6 +4,7 @@ left for the producer.
 
 Folders are named for their air date (YYYY-MM-DD), as `crosstalk new` makes them."""
 import datetime as dt
+import json
 import os
 import re
 import stat
@@ -83,6 +84,17 @@ def topics_chosen(ep):
     return bool(body)
 
 
+def sources_stage(ep):
+    """Which stage the last `crosstalk sources` showed: before air, after air, all parts, did not air; or None."""
+    f = Path(ep) / "air" / "sources.json"
+    if not f.is_file():
+        return None
+    try:
+        return str(json.loads(f.read_text()).get("stage") or "after air")    # older markers had no stage
+    except (OSError, ValueError, AttributeError):
+        return "after air"
+
+
 def pipeline(ep, n_parts, rows, status):
     """The steps the kit can see in the folder, in the order a show is made, each with how many parts have
     reached it. The sources page comes before air, so listeners can check the facts while the show plays.
@@ -103,13 +115,26 @@ def pipeline(ep, n_parts, rows, status):
         ("upload", "Upload", min(uploaded, n_parts)),
         ("air", "On air", sum(1 for r in rows if r["state"] == "finished")),
     ]
-    flags = {"topics": planned > 0 or topics_chosen(ep),
-             "factcheck": review.is_dir() and any(f.is_file() for f in review.iterdir()),
-             "sources": (ep / "air" / "sources.json").is_file()}
+    topics = planned > 0 or topics_chosen(ep)
+    reviewed = review.is_dir() and any(f.is_file() for f in review.iterdir())
+    stage = sources_stage(ep)
+    ran = any(e.get("step") == "run start" for e in st.get("events") or [])
+    if stage is None:
+        src = (False, "not yet")
+    elif stage == "did not air":
+        src = (False, "nothing aired: take the page down")
+    elif stage == "before air" and ran:
+        src = (True, "before air: run sources again after the show")
+    else:
+        src = (True, stage)
+    flags = {"topics": (topics, "lineup written" if topics else "not yet"),
+             "factcheck": (reviewed, "a review is on file" if reviewed else "not yet"),
+             "sources": src}
     out = []
     for key, label, count in counts:
         if count is None:
-            out.append({"key": key, "label": label, "count": None, "of": None, "done": flags[key]})
+            done, note = flags[key]
+            out.append({"key": key, "label": label, "count": None, "of": None, "done": done, "note": note})
         else:
             out.append({"key": key, "label": label, "count": count, "of": n_parts,
                         "done": bool(n_parts) and count >= n_parts})
