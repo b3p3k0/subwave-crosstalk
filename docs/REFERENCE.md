@@ -262,7 +262,7 @@ Which parts it includes depends on the episode's air log:
 |---|---|
 | No run yet | Every part, headed "before air". Publish it before the show, so listeners can check the facts while it plays |
 | A run is under way (no end logged) | Refuses: run it after the show |
-| The latest run ended | Only the parts that run heard on air. A part that aired without a script stops it |
+| The latest run ended | Only the parts that run heard on air. It stops, changing nothing, if a part aired without a script, if a pressed part was never heard (it may still play), or if the run's log has lines it can't read |
 | The latest run put nothing on air | Replaces the files with a "did not air" notice and tells you to take down an earlier page |
 
 `--all-parts` includes every part whatever the log says. Any sign of a run (a press, an uncertain press,
@@ -272,8 +272,9 @@ For a web page, `episode.json` gives you the same transcript in structured form 
 each part used. We start our sources page with `facts-used.md`, which lists each fact with its line from the plan.
 
 `episode.mp3` joins the parts with two seconds between them. With `--no-audio`, an older `episode.mp3` is
-removed, so a page never keeps the sound of a fuller run. The files are built in a scratch folder and swapped
-in together: a failure leaves the last publication whole. `air/sources.json` records where they went and
+removed, so a page never keeps the sound of a fuller run. The files are built in a scratch folder, the joined
+recording is checked, and the set is swapped in with the old files moved aside first; if a step fails, the
+old set is put back. `air/sources.json` records where they went and
 which stage they show.
 
 ## Lessons from air

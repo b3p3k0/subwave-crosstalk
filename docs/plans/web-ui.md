@@ -14,7 +14,7 @@ and a stop button. Subwave has a full web admin, and the kit should feel like a 
 |---|---|
 | Who it is for | Anyone running the kit on their own Subwave station: the public kit is the product. It makes the kit approachable for people who would rather not live in a terminal (maintainer, 2026-12-29) |
 | Scope | The whole pipeline, with sections that follow what the user does in the README: setup, episodes (plan, facts and sources, drafts, script, second opinion, audio, air, sources page), topics, cast. Supersedes "not a second way to produce a show" (2026-12-29) |
-| The human and the agent | When an agent produces, the UI is a monitor with overrides a person can use at any point (hold, take over, play next, stop), like Subwave's dash. A "read before air" approval gate exists and is off by default. With no agent, the same pages are the person's workbench (2026-12-29) |
+| The human and the agent | When an agent produces, the UI is a monitor with overrides a person can use at any point (hold, take over, play next, stop), like Subwave's dash. A "human in the loop" approval gate exists and is off by default. With no agent, the same pages are the person's workbench (2026-12-29) |
 | First slice | The air board (built as U1's shell; the cards below are re-cut after the mockup review) |
 | Look | As close to Subwave's admin as we can get: its tokens, components and wording |
 | Where it listens | A loopback address (`127.0.0.1`) by default. A tailnet or plain LAN address by flag |
@@ -111,7 +111,7 @@ and can stop it; taking over from an agent comes later, if at all.
 | U2 | **Today**: the next episode to air, its pipeline read from the folder, the air board, the runner, activity; Stop the show; a note for the producer. `air status` and the page share one status function | Tests on built episode folders cover every part state; `air status` output is unchanged for readable folders (one deliberate change: a live pid that doesn't hold the lock no longer counts as in progress); stop and note pass the request checks |
 | U3 | **Episodes**, read-only: the list (next to air on top, then later ones; aired ones after, newest first) and each episode's tabs (plan, facts, drafts, script, second opinion, audio, air, sources page) | Every tab reads the example episode |
 | U4 | **Outlets**: preferred and banned lists in one file, a Preferred only switch, and a check that marks facts citing a banned outlet (or, with Preferred only, no preferred one). `AGENTS.md` tells the producer to read the file first. **Seen in research**: outlets cited lately that are on neither list, each expandable to the facts it supplied (episode, fact, what it said, other sources for it, whether it aired), with Prefer and Ban (maintainer, 2026-12-29) | The check works from the CLI and the page |
-| U5 | **Pre-production actions**: new episode, a plain text editor for plans and scripts, write, record, upload, dry run, clean up, sources page, each as its CLI command with its output; the Read before air gate | Each action runs its CLI command; a test station shows the result; nothing is pressed |
+| U5 | **Pre-production actions**: new episode, a plain text editor for plans and scripts, write, record, upload, dry run, clean up, sources page, each as its CLI command with its output; the Human in the loop gate | Each action runs its CLI command; a test station shows the result; nothing is pressed |
 | U6 | **Setup**: the station checklist in README order, pairing, cast | A new user can go from an empty config to a passing check in the page |
 | U7 | Docs (README, REFERENCE, TESTING, NOTICE), a second model's review of the whole, then the merge (the maintainer's call) | No Blocker or Required left |
 
@@ -135,7 +135,7 @@ Review: each card is reviewed by a model from a different vendor before the next
 - **Note for the producer** appends a dated entry to the episode's `NOTES.md` (at most 2,000 characters). The
   producer reads it; the kit does nothing else with it.
 - **Station strip** gains the schedule override flag (public `/schedule`).
-- Not in U2: who is producing (no file says so yet), Read before air, any button that presses or uploads.
+- Not in U2: who is producing (no file says so yet), Human in the loop, any button that presses or uploads.
 
 **U2, first hands-on round** (maintainer, 2026-12-29): a To air countdown in the station strip; pipeline steps
 Topic selection (PLAN.md says more than the template, or any plan) and Fact check (was "Second opinion");
@@ -156,6 +156,9 @@ a per-start tag, after a stale cached script left the Note button dead.
 - The air log and NOTES.md are read whole on every poll. They are per episode and small.
 - Activity text shortens absolute paths to their last part; a quoted path with spaces in it can still show folder names.
 - No test drives Today, Note and Stop during a live run against a fake station; that comes with U5's test station.
+- `crosstalk sources`, older behaviour kept for now (kit follow-ups, not U2): a fact a script cites that its plan
+  doesn't list is published as "(not in the plan: check the script)"; recordings are not checked one by one
+  before joining (the joined file is).
 
 ## Later slices (not planned yet)
 

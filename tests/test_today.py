@@ -680,6 +680,71 @@ def test_sources_missing_recordings_leave_the_last_page_whole(tmp_path):
     assert (tmp_path / "site" / "transcript.txt").read_text() == text
 
 
+def test_sources_ignores_non_ascii_digits_in_names(tmp_path):
+    conf, ep = sources_ep(tmp_path, [])
+    (ep / "script" / "part1\uff12.txt").write_text("A: A sneaky line.\n")
+    text, _ = run_sources(tmp_path, conf, ep)
+    assert "sneaky" not in text
+
+
+@pytest.mark.parametrize("log", [
+    [{"step": "run start"}, {"step": "pressed", "part": 1}, {"step": "STOPPED", "reason": "STOP file"}],
+    [{"step": "run start"}, {"step": "press uncertain: watching", "part": 1}, {"step": "STOPPED", "reason": "x"}],
+])
+def test_sources_wont_say_did_not_air_while_a_press_is_unresolved(tmp_path, log):
+    conf, ep = sources_ep(tmp_path, [])
+    text, _ = run_sources(tmp_path, conf, ep)
+    (ep / "air" / "air.log").write_text("".join(json.dumps(r) + "\n" for r in log))
+    with pytest.raises(SystemExit, match="may still play"):
+        run_sources(tmp_path, conf, ep)
+    assert (tmp_path / "site" / "transcript.txt").read_text() == text
+
+
+@pytest.mark.parametrize("bad", ["{not json", "{}", "[1]"])
+def test_sources_refuses_a_run_whose_log_cant_be_read(tmp_path, bad):
+    conf, ep = sources_ep(tmp_path, [])
+    text, _ = run_sources(tmp_path, conf, ep)
+    (ep / "air" / "air.log").write_text(json.dumps({"step": "run start"}) + "\n" + json.dumps({"step": "pressed", "part": 1})
+                                        + "\n" + bad + "\n" + json.dumps({"step": "finished", "part": 1}) + "\n"
+                                        + json.dumps({"step": "run done"}) + "\n")
+    with pytest.raises(SystemExit, match="can't be read"):
+        run_sources(tmp_path, conf, ep)
+    assert (tmp_path / "site" / "transcript.txt").read_text() == text
+
+
+def test_sources_refuses_an_empty_script(tmp_path):
+    conf, ep = sources_ep(tmp_path, [])
+    (ep / "script" / "part2.txt").write_text("\n\n")
+    with pytest.raises(SystemExit, match="no speaker lines"):
+        run_sources(tmp_path, conf, ep)
+
+
+def test_publish_puts_the_old_set_back_when_a_swap_fails(tmp_path, monkeypatch):
+    from crosstalk import sources
+    out = tmp_path / "site"
+    sources.publish(out, {"transcript.txt": "old t", "facts-used.md": "old f", "episode.json": "{}"}, audio=None)
+    (out / "episode.mp3").write_bytes(b"old audio")
+    real = os.replace
+
+    def flaky(src, dst):
+        if Path(dst) == out / "episode.json" and ".sources-" in str(src) and "/old/" not in str(src):
+            raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(sources.os, "replace", flaky)
+    with pytest.raises(OSError):
+        sources.publish(out, {"transcript.txt": "new t", "facts-used.md": "new f", "episode.json": "{\"new\": 1}"}, audio=None)
+    assert (out / "transcript.txt").read_text() == "old t" and (out / "facts-used.md").read_text() == "old f"
+    assert (out / "episode.json").read_text() == "{}" and (out / "episode.mp3").read_bytes() == b"old audio"
+    assert not list(out.glob(".sources-*"))
+
+
+def test_audio_ok_rejects_an_empty_recording(tmp_path):
+    from crosstalk import sources
+    (tmp_path / "empty.mp3").write_bytes(b"")
+    assert not sources.audio_ok(tmp_path / "empty.mp3")
+
+
 def test_pipeline_asks_for_sources_again_after_a_run(tmp_path):
     conf, ep = sources_ep(tmp_path, [])
     run_sources(tmp_path, conf, ep)

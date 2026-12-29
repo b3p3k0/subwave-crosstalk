@@ -289,7 +289,7 @@ We publish a sources page for every episode and tell listeners on air where to f
 Our producing agent has access to the writer model, the station's voices, a web search tool and the prep token. Give yours [`AGENTS.md`](AGENTS.md) to read.
 
 1. The afternoon before air, the agent picks the lineup and researches the stories. It makes a plan for each part, then edits the drafts and checks the facts. Once it's had a second opinion, it records the parts for upload and publishes the sources page, so listeners can check the facts while the show plays.
-2. The morning of the show, the agent checks anything that could have changed overnight. If a fact has moved, it edits the affected part and records and uploads it again.
+2. The morning of the show, the agent checks anything that could have changed overnight. If a fact has moved, it edits the affected part, records and uploads it again, and runs `sources` again so the published page matches.
 3. A few minutes before the show, cron starts `air run --today episodes`. The runner has the air token, so the agent doesn't need to be awake for the broadcast.
 4. Afterwards the agent runs `air cleanup`, then `sources` again, and updates the sources page to match what aired.
 

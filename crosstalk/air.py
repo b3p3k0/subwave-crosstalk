@@ -463,7 +463,6 @@ def part_states(cfg, ep, st, now=None):
             stopped = str(e.get("reason") or "")
     late_part = re.match(r"part (\d+): its latest start", stopped or "")
     late_part = int(late_part.group(1)) if late_part else None
-    not_heard = bool(stopped) and "not heard on air" in stopped
     rows = []
     for i in range(max(len(up), len(ac["times"]))):
         n = i + 1
@@ -481,8 +480,8 @@ def part_states(cfg, ep, st, now=None):
         elif n in on:
             state = "heard" if stopped else "on air"
         elif n in pressed or n in uncertain or n in recorded:
-            if stopped and not_heard and (n in pressed or n in uncertain):
-                state = "not heard"
+            if stopped and (n in pressed or n in uncertain):
+                state = "not heard"          # the run stopped after the press: it may still be queued
             elif n in uncertain:
                 state = "uncertain"
             elif n in pressed:

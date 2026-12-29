@@ -53,7 +53,7 @@ def plan_facts(plan_path):
 
 
 RUN_STEPS = ("pressed", "already queued", "ON AIR", "finished", "STOPPED", "run done")
-SCRIPT_NAME = re.compile(r"part([1-9]\d*)\.txt")      # part1.txt, never part1-draft.txt or part1.txt.bak
+SCRIPT_NAME = re.compile(r"part([1-9][0-9]*)\.txt", re.ASCII)      # part1.txt, never part1-draft.txt or part1.txt.bak
 OUTPUTS = ("transcript.txt", "facts-used.md", "episode.json", "episode.mp3")
 
 
@@ -74,11 +74,13 @@ def read_log(ep):
                 rec = json.loads(line)
             except ValueError:
                 broken = True
+                records.append({"step": "?unreadable"})
                 continue
-            if isinstance(rec, dict):
+            if isinstance(rec, dict) and isinstance(rec.get("step"), str):
                 records.append(rec)
             else:
                 broken = True
+                records.append({"step": "?unreadable"})       # kept in place, so a run's span shows it
     return records, broken
 
 
@@ -99,22 +101,48 @@ def join_audio(wavs, dest):
                     "-map", "[out]", "-ac", "1", "-b:a", "64k", str(dest)], check=True)
 
 
+def audio_ok(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                       capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip()) > 0
+    except ValueError:
+        return False
+
+
 def publish(out, texts, audio):
-    """Build every file in a scratch folder inside OUT, then swap them in: an error leaves the last
-    publication whole. No audio (or --no-audio) removes an older episode.mp3, so a smaller page never keeps
-    the sound of a bigger one."""
+    """Build every file in a scratch folder inside OUT, then swap the whole set in, moving the old files
+    aside first: if any step fails, the old set is put back, so a page is never half old, half new. No audio
+    (or --no-audio) takes an older episode.mp3 out with the rest, so a smaller page never keeps the sound of
+    a bigger one."""
     out.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=".sources-", dir=out))
+    old = tmp / "old"
+    old.mkdir()
+    moved = []
     try:
         for name, body in texts.items():
             (tmp / name).write_text(body)
         if audio:
             join_audio(audio, tmp / "episode.mp3")
-        for name in OUTPUTS:
-            if (tmp / name).exists():
-                os.replace(tmp / name, out / name)
-            elif name == "episode.mp3":
-                (out / name).unlink(missing_ok=True)
+            if not audio_ok(tmp / "episode.mp3"):
+                raise SystemExit("the joined recording came out empty or unreadable: check the parts' final.wav; "
+                                 "nothing published")
+        try:
+            for name in OUTPUTS:
+                if (out / name).exists():
+                    os.replace(out / name, old / name)
+                    moved.append(name)
+            for name in OUTPUTS:
+                if (tmp / name).exists():
+                    os.replace(tmp / name, out / name)
+        except BaseException:
+            for name in OUTPUTS:
+                if (out / name).exists() and name not in moved:
+                    (out / name).unlink()
+            for name in moved:
+                os.replace(old / name, out / name)
+            raise
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -159,7 +187,16 @@ def main(argv=None):
         if not any(r.get("step") in ("run done", "STOPPED") for r in latest):
             raise SystemExit("a run is under way, or was cut off before it logged an end: run sources after the "
                              "show (--all-parts publishes every part anyway)")
+        if any(r.get("step") == "?unreadable" for r in latest):
+            raise SystemExit("the latest run's log has lines that can't be read, so what aired is unknown: fix "
+                             "air/air.log or pass --all-parts; nothing published")
         aired = {r.get("part") for r in latest if r.get("step") == "ON AIR"}
+        unresolved = sorted({r.get("part") for r in latest if r.get("step") in ("pressed", "already queued")
+                             or str(r.get("step")).startswith("press uncertain")} - aired, key=str)
+        if unresolved:
+            raise SystemExit(f"part(s) {unresolved} were pressed but never heard on air: they may still play late. "
+                             "Check the station (air cleanup, then listen), then run sources again with "
+                             "--all-parts or once the log shows them; nothing published")
         have = {part_no(x) for x in scripts}
         missing = sorted(n for n in aired if n not in have)
         if missing:
@@ -177,6 +214,9 @@ def main(argv=None):
         if skipped:
             print(f"left out parts {skipped}: the air log never heard them on air (--all-parts to include them)")
         scripts = [x for x in scripts if part_no(x) in aired]
+    empty = [part_no(x) for x in scripts if not list(paragraphs(x))]
+    if empty:
+        raise SystemExit(f"script(s) for part(s) {empty} have no speaker lines: nothing published")
     wavs = [ep / "audio" / f"part{part_no(x)}" / "final.wav" for x in scripts]
     if not a.no_audio:
         gone = [str(w) for w in wavs if not w.exists()]
