@@ -12,8 +12,10 @@ and a stop button. Subwave has a full web admin, and the kit should feel like a 
 
 | Question | Answer |
 |---|---|
-| Who it is for | A person watching and steering a show that an agent (or a producer at the command line) makes. It is not a second way to produce a show from start to finish |
-| First slice | The air board |
+| Who it is for | Anyone running the kit on their own Subwave station: the public kit is the product. It makes the kit approachable for people who would rather not live in a terminal (maintainer, 2026-12-29) |
+| Scope | The whole pipeline, with sections that follow what the user does in the README: setup, episodes (plan, facts and sources, drafts, script, second opinion, audio, air, sources page), topics, cast. Supersedes "not a second way to produce a show" (2026-12-29) |
+| The human and the agent | When an agent produces, the UI is a monitor with overrides a person can use at any point (hold, take over, play next, stop), like Subwave's dash. A "read before air" approval gate exists and is off by default. With no agent, the same pages are the person's workbench (2026-12-29) |
+| First slice | The air board (built as U1's shell; the cards below are re-cut after the mockup review) |
 | Look | As close to Subwave's admin as we can get: its tokens, components and wording |
 | Where it listens | A loopback address (`127.0.0.1`) by default. A tailnet or plain LAN address by flag |
 | Name in the nav | "Crosstalk" |
