@@ -6,12 +6,14 @@ password, as Subwave's own admin does: a reverse proxy can make a loopback page 
 without this process being able to tell. The station tokens stay in this process: the browser never sees them.
 """
 import argparse
+import datetime as dt
 import hashlib
 import hmac
 import http.server
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import stat
@@ -22,13 +24,15 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from .. import config, http as kit_http
+from .. import air, config, episodes, http as kit_http
 
 STATIC = Path(__file__).resolve().parent / "static"
 DEFAULT_LISTEN = "127.0.0.1:8740"
 COOKIE = "crosstalk_session"
 SESSION_SECONDS = 12 * 3600
-MAX_BODY = 4096
+MAX_BODY = 16384
+MAX_NOTE = 2000
+EVENT_FIELDS = ("t", "step", "part", "parts", "air_date", "reason", "note", "error")
 MAX_THREADS = 32
 READ_TIMEOUT = 15
 # A reverse proxy adds one of these. Seeing one on a page that has no password means the page is being
@@ -203,8 +207,9 @@ def ensure_password(path):
 # ---------------------------------------------------------------- the server
 
 class State:
-    def __init__(self, cfg, host, port, need_login, stored_hash, allowed_hosts):
+    def __init__(self, cfg, host, port, need_login, stored_hash, allowed_hosts, episodes_root=None):
         self.cfg = cfg
+        self.episodes = episodes_root or episodes.root_of(cfg)
         self.host, self.port = host, port
         self.loopback = is_loopback(host)
         self.need_login = need_login
@@ -386,6 +391,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(200, out)
         if path == "/api/ui/station":
             return self._station()
+        if path == "/api/ui/today":
+            return self._today()
         return self._error(404, "not found")
 
     def do_POST(self):
@@ -409,6 +416,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/ui/signout":
             self.st.drop(self._cookie())
             return self._send(200, {"ok": True}, extra=self._set_cookie("", 0))
+        if path == "/api/ui/stop":
+            return self._stop(body)
+        if path == "/api/ui/note":
+            return self._note(body)
         return self._error(404, "not found")
 
     def _signin(self, body):
@@ -468,7 +479,73 @@ class Handler(http.server.BaseHTTPRequestHandler):
         out["streamOnline"] = bool(np.get("streamOnline"))
         out["listeners"] = (np.get("listeners") or {}).get("current")
         out["configuredShow"] = self.st.cfg.get("show", {}).get("show_id")
+        try:
+            out["override"] = bool((kit_http.call_json("GET", api + "/schedule", timeout=8) or {}).get("override"))
+        except (kit_http.HTTPFailure, ValueError, OSError, AttributeError):
+            out["override"] = None
         return self._send(200, out)
+
+    def _today(self):
+        """The next episode to air, read from its folder: parts, pipeline, runner, activity, notes."""
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        try:
+            ac = air.air_cfg(self.st.cfg)
+        except SystemExit as e:
+            return self._send(200, {"episode": None, "error": f"The [air] part of the config needs fixing: {e}"})
+        today = dt.datetime.now(ac["tz"]).date()
+        out = {"today": today.isoformat(), "timezone": ac["tz"].key, "folder": self.st.episodes.name, "episode": None}
+        ep = episodes.next_to_air(self.st.episodes, today)
+        if not ep:
+            return self._send(200, out)
+        out.update(episode=ep.name, isToday=ep.name == today.isoformat())
+        try:
+            st = air.episode_status(ep)
+            rows = air.part_states(self.st.cfg, ep, st)
+        except (SystemExit, OSError, ValueError) as e:
+            out["error"] = f"Can't read this episode's air folder: {e}"
+            return self._send(200, out)
+        h = st["holder"]
+        out.update(
+            parts=rows,
+            pipeline=episodes.pipeline(ep, len(ac["times"]), rows),
+            runner={"running": bool(h), "what": h["what"] if h else None, "pid": h["pid"] if h else None,
+                    "since": h["since"] if h else None, "stop": st["stop"]},
+            activity=[{k: e[k] for k in EVENT_FIELDS if k in e} for e in st["events"][-30:]][::-1],
+            notes=episodes.read_notes(ep))
+        return self._send(200, out)
+
+    def _episode(self, body):
+        return episodes.by_name(self.st.episodes, body.get("episode"))
+
+    def _stop(self, body):
+        ep = self._episode(body)
+        if not ep:
+            return self._error(404, "no such episode")
+        d = ep / "air"
+        d.mkdir(exist_ok=True)
+        air.write_stop(d)
+        return self._send(200, {"ok": True, "message": "Stopped: nothing more will be pressed. A part already "
+                                "queued still plays. To allow a run again, delete air/STOP in the episode's folder."})
+
+    def _note(self, body):
+        ep = self._episode(body)
+        if not ep:
+            return self._error(404, "no such episode")
+        text = body.get("text")
+        if not isinstance(text, str):
+            return self._error(400, "a note needs some text")
+        text = re.sub(r"[^\S\n]+\n", "\n", text.replace("\r\n", "\n").replace("\r", "\n"))
+        text = "".join(c for c in text if c == "\n" or c.isprintable()).strip()
+        if not text:
+            return self._error(400, "a note needs some text")
+        if len(text) > MAX_NOTE:
+            return self._error(400, f"a note is at most {MAX_NOTE} characters")
+        text = re.sub(r"(?m)^#", "\\#", text)      # a note can't fake a heading of its own
+        stamp = dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+        with open(ep / "NOTES.md", "a", encoding="utf-8") as f:
+            f.write(f"\n## {stamp} · from the web page\n\n{text}\n")
+        return self._send(200, {"ok": True, "message": "Note left for the producer in NOTES.md."})
 
     def _static(self, name, cache=False):
         p = (STATIC / name).resolve()
@@ -502,9 +579,9 @@ class Server(http.server.ThreadingHTTPServer):
             self._slots.release()
 
 
-def make_server(cfg, host, port, allowed_hosts=()):
+def make_server(cfg, host, port, allowed_hosts=(), episodes_root=None):
     stored = ensure_password(password_file(cfg))
-    st = State(cfg, host, port, True, stored, allowed_hosts)
+    st = State(cfg, host, port, True, stored, allowed_hosts, episodes_root)
     handler = type("BoundHandler", (Handler,), {"st": st})
     srv = Server(host, port, handler)
     st.port = srv.server_address[1]          # the real port, when 0 asked for any free one
@@ -518,6 +595,8 @@ def main(argv=None):
     ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                     help="a host name the page may be reached by (a tailnet name, a proxy's name); repeatable")
     ap.add_argument("--reset-password", action="store_true", help="make and print a new password, then exit")
+    ap.add_argument("--episodes", metavar="DIR",
+                    help="the folder of date folders (default: [ui] episodes in the config, else episodes/ beside it)")
     ap.add_argument("--config")
     a = ap.parse_args(argv)
     cfg = config.load(a.config)
@@ -525,7 +604,7 @@ def main(argv=None):
         new_password(password_file(cfg))
         return 0
     host, port = parse_listen(a.listen)
-    srv, st = make_server(cfg, host, port, a.allow_host)
+    srv, st = make_server(cfg, host, port, a.allow_host, episodes.root_of(cfg, a.episodes))
     if is_wildcard(host):
         print(f"crosstalk ui: listening on every address of this machine, port {st.port}: open "
               f"http://<this machine's address>:{st.port}/", file=sys.stderr)

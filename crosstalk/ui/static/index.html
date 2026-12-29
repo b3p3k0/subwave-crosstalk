@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Crosstalk · admin</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/subwave.css">
 <link rel="stylesheet" href="/static/kit.css">
 <script src="/static/app.js" defer></script>
@@ -22,7 +23,7 @@
       <div class="nav-label">Monitor</div>
       <a class="nav-item active" href="/" aria-current="page">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
-        <span class="label">Crosstalk</span>
+        <span class="label">Today</span>
         <span class="pill" data-bind="livePill" hidden>live</span>
       </a>
     </nav>
@@ -41,7 +42,7 @@
 
   <div class="inset">
     <header class="topbar admin-booth-bar">
-      <div class="crumbs"><span class="sec">Monitor</span><span class="sec">/</span><span class="page">Crosstalk</span></div>
+      <div class="crumbs"><span class="sec">Monitor</span><span class="sec">/</span><span class="page">Today</span></div>
       <div class="right">
         <span data-bind="clock" class="mono" title="the station's clock">—</span>
         <span class="sep"></span>
@@ -60,10 +61,22 @@
 
       <section class="card masthead">
         <div>
-          <h2 data-bind="showName">Crosstalk</h2>
-          <p class="lede">The show's parts on their way to air: what is uploaded, what gets pressed next, and what has played.</p>
+          <h2 data-bind="epTitle">Crosstalk</h2>
+          <p class="lede" data-bind="epLede">Reading the episode folders…</p>
+        </div>
+        <div class="actions">
+          <button class="btn" type="button" data-action="note" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            Note for the producer
+          </button>
+          <button class="btn danger" type="button" data-action="stop" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="5" y="5"/></svg>
+            Stop the show
+          </button>
         </div>
       </section>
+
+      <div class="alert" data-bind="todayError" hidden></div>
 
       <section class="card">
         <div class="np">
@@ -92,16 +105,73 @@
         </div>
       </section>
 
-      <section class="card">
-        <div class="card-head"><span class="title">Parts</span><span class="sub">the air board</span></div>
+      <section class="card" data-bind="nothing" hidden>
         <div class="empty">
-          <div class="t">Nothing here yet</div>
-          <div class="d">The parts, their press times and the runner come next.</div>
+          <div class="t">Nothing coming up</div>
+          <div class="d" data-bind="nothingWhy">No episode folder for today or later.</div>
         </div>
+      </section>
+
+      <section class="card" data-bind="pipelineCard" hidden>
+        <div class="card-head"><span class="title">Pipeline</span><span class="sub">what the episode's folder shows</span></div>
+        <div class="steps" data-bind="steps"></div>
+      </section>
+
+      <div class="grid2" data-bind="boardRow" hidden>
+        <section class="card">
+          <div class="card-head"><span class="title">Parts</span><span class="sub">the air board</span></div>
+          <table class="table">
+            <thead><tr><th>#</th><th>Length</th><th>Planned</th><th>Latest</th><th>Pressed</th><th>Heard</th><th>State</th></tr></thead>
+            <tbody data-bind="parts"></tbody>
+          </table>
+        </section>
+        <section class="card">
+          <div class="card-head"><span class="title">Runner</span><span class="sub">air token only</span></div>
+          <div class="card-body">
+            <dl class="kv">
+              <dt>State</dt><dd data-bind="runState">—</dd>
+              <dt>Stop file</dt><dd data-bind="runStop">—</dd>
+              <dt>Show on air</dt><dd data-bind="runShow">—</dd>
+              <dt>Override</dt><dd data-bind="runOverride">—</dd>
+            </dl>
+            <p class="note-text below">Your timer or cron starts the runner before air. Stopping it leaves the music playing; a part already queued still plays.</p>
+          </div>
+        </section>
+      </div>
+
+      <section class="card" data-bind="activityCard" hidden>
+        <div class="card-head"><span class="title">Activity</span><span class="sub">the runner's log and your notes</span></div>
+        <div class="feed" data-bind="feed"></div>
       </section>
     </main>
   </div>
 </div>
+
+<dialog class="dialog" data-bind="stopDialog" aria-labelledby="stop-title">
+  <div class="bar" id="stop-title">Stop the show</div>
+  <div class="body">
+    <p><b>Stop pressing parts.</b> A part already queued still plays. The show's music carries on.</p>
+    <p class="note-text">This writes a STOP file in the episode's folder. To allow a run again, delete it.</p>
+  </div>
+  <div class="foot">
+    <button class="btn ghost" type="button" data-action="stopCancel">Cancel</button>
+    <button class="btn danger" type="button" data-action="stopConfirm">Stop the show</button>
+  </div>
+</dialog>
+
+<dialog class="dialog" data-bind="noteDialog" aria-labelledby="note-title">
+  <div class="bar" id="note-title">Note for the producer</div>
+  <div class="body">
+    <label class="field"><span class="sr-only">Note</span>
+      <textarea class="textarea" data-bind="noteText" maxlength="2000" placeholder="What should the next show do differently?"></textarea>
+    </label>
+    <p class="note-text">Saved in the episode's NOTES.md for whoever produces the show, person or agent.</p>
+  </div>
+  <div class="foot">
+    <button class="btn ghost" type="button" data-action="noteCancel">Cancel</button>
+    <button class="btn solid" type="button" data-action="noteSave">Leave the note</button>
+  </div>
+</dialog>
 <div class="toasts" aria-live="polite"></div>
 </body>
 </html>

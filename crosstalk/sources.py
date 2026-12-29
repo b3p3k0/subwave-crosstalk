@@ -9,6 +9,7 @@ page), OUTDIR/facts-used.md (every fact ID that made it to air, with its line fr
 starting point of a sources page), and OUTDIR/episode.mp3 (the parts joined, two seconds apart).
 """
 import argparse
+import datetime as dt
 import json
 import re
 import subprocess
@@ -120,4 +121,7 @@ def main(argv=None):
             filt.append(f"{chain}concat=n={2 * k - 1}:v=0:a=1[out]")
         subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filt),
                         "-map", "[out]", "-ac", "1", "-b:a", "64k", str(out / "episode.mp3")], check=True)
+    (ep / "air").mkdir(exist_ok=True)
+    (ep / "air" / "sources.json").write_text(json.dumps(
+        {"out": str(out.resolve()), "at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}) + "\n")
     print(f"wrote {out}/transcript.txt, facts-used.md, episode.json" + ("" if a.no_audio else ", episode.mp3"))

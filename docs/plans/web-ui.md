@@ -102,14 +102,40 @@ no automated tests; it is checked in a browser.
 
 ## Cards (one at a time, reviewed before the next)
 
+Re-cut 2026-12-29 after the mockup review: pre-production and monitoring first. During a show a person sends notes
+and can stop it; taking over from an agent comes later, if at all.
+
 | Card | What | Done when |
 |---|---|---|
-| U1 | Server skeleton: `crosstalk ui`, static files, CSS tokens, the empty shell in Subwave's style, the Host and Origin checks, the login for non-local addresses | Tests for the checks and the login pass; the page loads on 127.0.0.1 and on a LAN address with a login |
-| U2 | Shared status function (CLI `air status` uses it too) and the read-only board: station strip, parts, runner, log | Tests on recorded episode folders cover every part state; `air status` output is unchanged |
-| U3 | Actions with confirm dialogs and output panels | Each action runs its CLI command; a test station shows the result; nothing is pressed |
-| U4 | Docs: README (UI, security row, credits), REFERENCE, `NOTICE`, TESTING | A second model's review finds no Blocker or Required |
+| U1 | Server skeleton: `crosstalk ui`, static files, CSS tokens, the shell in Subwave's style, Host and Origin checks, the password | Built 2026-12-28 |
+| U2 | **Today**: the next episode to air, its pipeline read from the folder, the air board, the runner, activity; Stop the show; a note for the producer. `air status` and the page share one status function | Tests on built episode folders cover every part state; `air status` output is unchanged; stop and note pass the request checks |
+| U3 | **Episodes**, read-only: the list (next to air on top, then later ones; aired ones after, newest first) and each episode's tabs (plan, facts, drafts, script, second opinion, audio, air, sources page) | Every tab reads the example episode |
+| U4 | **Outlets**: preferred and banned lists in one file, a Preferred only switch, and a check that marks facts citing a banned outlet (or, with Preferred only, no preferred one). `AGENTS.md` tells the producer to read the file first | The check works from the CLI and the page |
+| U5 | **Pre-production actions**: new episode, a plain text editor for plans and scripts, write, record, upload, dry run, clean up, sources page, each as its CLI command with its output; the Read before air gate | Each action runs its CLI command; a test station shows the result; nothing is pressed |
+| U6 | **Setup**: the station checklist in README order, pairing, cast | A new user can go from an empty config to a passing check in the page |
+| U7 | Docs (README, REFERENCE, TESTING, NOTICE), a second model's review of the whole, then the merge (the maintainer's call) | No Blocker or Required left |
 
 Review: each card is reviewed by a model from a different vendor before the next card starts.
+
+### U2 in detail
+
+- **Which episode.** Episode folders are named for their air date (`crosstalk new`). Today's folder, in the station's
+  time zone (`air.timezone`), or else the soonest one after today. The folder that holds them is `[ui] episodes` in
+  the config (relative to the config file, default `episodes`) or `--episodes DIR`.
+- **Status function** (`air.episode_status`): the upload record, `pressed.json`, `STOP`, who holds `run.lock`, and
+  the air log since the last `run start`. `air status` prints from it, line for line as today.
+- **Part states**, from the config's part times and that status: not uploaded · uploaded · pressed · on air ·
+  finished · missed (its latest start passed on its air date with no press) · stopped (the run stopped before it).
+- **Pipeline**, counted from the folder: plans (`plans/partN.json`), drafts (`writing/partN-s*.txt`), scripts
+  (`script/partN.txt`), second opinion (anything in `review/`), recordings (`audio/partN/upload.*`), upload
+  (`air/jingles.json`), on air (parts finished), sources page (`crosstalk sources` now leaves `air/sources.json`).
+  Picking stories and research are the producer's work and have no file the kit knows; they count under plans.
+- **Stop the show** writes `air/STOP` exactly as `air stop` does, after a confirm: "Stop pressing parts. A part
+  already queued still plays."
+- **Note for the producer** appends a dated entry to the episode's `NOTES.md` (at most 2,000 characters). The
+  producer reads it; the kit does nothing else with it.
+- **Station strip** gains the schedule override flag (public `/schedule`).
+- Not in U2: who is producing (no file says so yet), Read before air, any button that presses or uploads.
 
 ## Later slices (not planned yet)
 

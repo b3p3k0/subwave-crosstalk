@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Today page's reads: the shared status function, part states, which folder airs next, the pipeline,
+and the two things the page may do (stop, leave a note)."""
+import argparse
+import datetime as dt
+import http.client
+import json
+import os
+import threading
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from crosstalk import air, episodes
+from crosstalk.ui import server as ui
+
+UTC = ZoneInfo("UTC")
+
+
+def cfg_for(tmp_path, **ui_extra):
+    return {"_root": tmp_path, "ui": {"password_file": str(tmp_path / "ui-password"), **ui_extra},
+            "station": {"api": "http://127.0.0.1:9/api", "name": "Test FM"},
+            "show": {"name": "Crosstalk", "anchor": "A", "show_id": "s_xt"}, "cast": {"A": {}},
+            "air": {"timezone": "UTC", "part_times": ["12:00:00", "12:15:00"], "latest_start": ["12:05", "12:20"]}}
+
+
+def at(day, hhmm):
+    h, m = map(int, hhmm.split(":"))
+    return dt.datetime.combine(dt.date.fromisoformat(day), dt.time(h, m), UTC).timestamp()
+
+
+def episode(root, day="2027-01-07", uploaded=True, pressed=None, log=None, stop=False):
+    ep = root / day
+    (ep / "air").mkdir(parents=True)
+    if uploaded:
+        (ep / "air" / "jingles.json").write_text(json.dumps({"air_date": day, "parts": [
+            {"part": 1, "filename": "p1.wav", "seconds": 290.0}, {"part": 2, "filename": "p2.wav", "seconds": 410.5}]}))
+    if pressed is not None:
+        (ep / "air" / "pressed.json").write_text(json.dumps(pressed))
+    if log is not None:
+        (ep / "air" / "air.log").write_text("".join(json.dumps(r) + "\n" for r in log))
+    if stop:
+        (ep / "air" / "STOP").write_text("x\n")
+    return ep
+
+
+# ---------------------------------------------------------------- `air status` is unchanged
+
+def old_status(ep):
+    """`air status` as it was before the shared function (2026-12-28), for comparison."""
+    d = Path(ep).resolve() / "air"
+    out = ["uploaded: " + json.dumps(air.manifest(d))]
+    pressed = d / "pressed.json"
+    out.append("pressed: " + (pressed.read_text().strip() if pressed.exists() else "nothing"))
+    out.append(f"STOP: {(d / 'STOP').exists()}")
+    holder = "none"
+    lockf = d / "run.lock"
+    if lockf.exists():
+        parts = lockf.read_text().split()
+        if parts and Path(f"/proc/{parts[0]}").exists():
+            holder = " ".join(parts[1:2]) + f" (pid {parts[0]})"
+    out.append(f"in progress: {holder}")
+    text = "\n".join(out) + "\n"
+    if (d / "air.log").exists():
+        text += "log tail:\n" + "".join((d / "air.log").read_text().splitlines(keepends=True)[-8:])
+    return text
+
+
+@pytest.mark.parametrize("kind", ["empty", "full", "empty-log", "stale-lock"])
+def test_air_status_prints_what_it_always_did(tmp_path, capsys, kind):
+    if kind == "empty":
+        ep = tmp_path / "2027-01-07"
+        ep.mkdir()
+    else:
+        log = [] if kind == "empty-log" else [{"t": f"2027-01-07T12:00:{i:02d}+00:00", "step": "x", "n": i} for i in range(12)]
+        ep = episode(tmp_path, pressed=[{"part": 1, "filename": "p1.wav", "at": 1.0}], log=log, stop=True)
+        pid = os.getpid() if kind != "stale-lock" else 999999999
+        (ep / "air" / "run.lock").write_text(f"{pid} run\n")
+    want = old_status(ep)
+    air.cmd_status({}, argparse.Namespace(episode=str(ep)))
+    assert capsys.readouterr().out == want
+
+
+# ---------------------------------------------------------------- part states
+
+def states(cfg, ep, now):
+    return [r["state"] for r in air.part_states(cfg, ep, air.episode_status(ep), now=now)]
+
+
+def test_not_uploaded_then_missed(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, uploaded=False)
+    assert states(cfg, ep, at("2027-01-07", "11:00")) == ["not uploaded", "not uploaded"]
+    assert states(cfg, ep, at("2027-01-07", "12:10")) == ["missed", "not uploaded"]
+
+
+def test_uploaded_pressed_on_air_finished(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, pressed=[{"part": 1, "filename": "p1.wav", "at": at("2027-01-07", "12:00")}],
+                 log=[{"step": "run start", "parts": 2}, {"step": "pressed", "part": 1}])
+    assert states(cfg, ep, at("2027-01-07", "12:01")) == ["pressed", "uploaded"]
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write(json.dumps({"step": "ON AIR", "part": 1, "startedAt": 1}) + "\n")
+    assert states(cfg, ep, at("2027-01-07", "12:02")) == ["on air", "uploaded"]
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write(json.dumps({"step": "finished", "part": 1}) + "\n")
+    rows = air.part_states(cfg, ep, air.episode_status(ep), now=at("2027-01-07", "12:06"))
+    assert [r["state"] for r in rows] == ["finished", "uploaded"]
+    assert rows[1]["seconds"] == 410.5 and rows[1]["planned"] == "12:15:00" and rows[1]["latest"] == "12:20"
+
+
+def test_a_stopped_run_marks_the_rest_stopped(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, pressed=[{"part": 1, "at": 1}],
+                 log=[{"step": "run start"}, {"step": "ON AIR", "part": 1}, {"step": "finished", "part": 1},
+                      {"step": "STOPPED", "reason": "STOP file"}])
+    assert states(cfg, ep, at("2027-01-07", "12:10")) == ["finished", "stopped"]
+
+
+def test_only_the_latest_run_counts(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, log=[{"step": "run start"}, {"step": "ON AIR", "part": 1}, {"step": "finished", "part": 1},
+                                {"step": "run start"}])
+    assert states(cfg, ep, at("2027-01-07", "11:00")) == ["uploaded", "uploaded"]
+
+
+def test_a_broken_log_line_is_skipped(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, log=[{"step": "run start"}])
+    with open(ep / "air" / "air.log", "a") as f:
+        f.write("not json\n[1, 2]\n" + json.dumps({"step": "ON AIR", "part": 2}) + "\n")
+    assert states(cfg, ep, at("2027-01-07", "11:00")) == ["uploaded", "on air"]
+
+
+# ---------------------------------------------------------------- which folder, and how far it has come
+
+def test_next_to_air(tmp_path):
+    for name in ("2027-01-05", "2027-01-09", "2027-01-12", "notes", "2027-13-40"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "2027-01-08").symlink_to(tmp_path / "2027-01-12")
+    (tmp_path / "2027-01-07").write_text("a file, not a folder")
+    assert episodes.next_to_air(tmp_path, dt.date(2027, 1, 9)).name == "2027-01-09"
+    assert episodes.next_to_air(tmp_path, dt.date(2027, 1, 6)).name == "2027-01-09"
+    assert episodes.next_to_air(tmp_path, dt.date(2027, 1, 13)) is None
+    assert episodes.next_to_air(tmp_path / "missing", dt.date(2027, 1, 1)) is None
+
+
+@pytest.mark.parametrize("name", ["../x", "2027-01-07/../..", "2027-1-7", "", None, 7, "2027-01-08"])
+def test_by_name_refuses_anything_but_a_real_date_folder(tmp_path, name):
+    (tmp_path / "2027-01-07").mkdir()
+    (tmp_path / "2027-01-08").symlink_to(tmp_path / "2027-01-07")
+    assert episodes.by_name(tmp_path, name) is None
+
+
+def test_root_of(tmp_path):
+    assert episodes.root_of(cfg_for(tmp_path)) == tmp_path / "episodes"
+    assert episodes.root_of(cfg_for(tmp_path, episodes="shows")) == tmp_path / "shows"
+    assert episodes.root_of(cfg_for(tmp_path), str(tmp_path / "x")) == tmp_path / "x"
+
+
+def test_pipeline_counts_what_is_in_the_folder(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path)
+    for f in ("plans/part1.json", "plans/part2.json", "writing/part1-s11.txt", "writing/part1-s22.txt",
+              "script/part1.txt", "audio/part1/upload.flac", "audio/part2/final.mp3", "plans/notes.json"):
+        (ep / f).parent.mkdir(parents=True, exist_ok=True)
+        (ep / f).write_text("x")
+    (ep / "review").mkdir()
+    rows = air.part_states(cfg, ep, air.episode_status(ep), now=at("2027-01-07", "11:00"))
+    got = {s["key"]: (s["count"], s["done"]) for s in episodes.pipeline(ep, 2, rows)}
+    assert got == {"plan": (2, True), "write": (1, False), "edit": (1, False), "review": (None, False),
+                   "record": (1, False), "upload": (2, True), "air": (0, False), "sources": (None, False)}
+    (ep / "review" / "second-opinion.md").write_text("x")
+    (ep / "air" / "sources.json").write_text("{}")
+    got = {s["key"]: s["done"] for s in episodes.pipeline(ep, 2, rows)}
+    assert got["review"] and got["sources"]
+
+
+# ---------------------------------------------------------------- the page
+
+class Page:
+    def __init__(self, tmp_path):
+        cfg = cfg_for(tmp_path)
+        pwf = tmp_path / "ui-password"
+        pwf.write_text(ui.hash_password("pw") + "\n")
+        pwf.chmod(0o600)
+        self.root = tmp_path / "episodes"
+        self.root.mkdir()
+        self.srv, self.st = ui.make_server(cfg, "127.0.0.1", 0, (), self.root)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.auth = f"127.0.0.1:{self.port}"
+
+    def req(self, method, path, body=None, cookie=None, csrf=None, origin=True):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        h = {"Host": self.auth}
+        if origin:
+            h["Origin"] = f"http://{self.auth}"
+        if cookie:
+            h["Cookie"] = cookie
+        if csrf:
+            h["X-Crosstalk-Csrf"] = csrf
+        data = json.dumps(body).encode() if body is not None else None
+        if data is not None:
+            h["Content-Type"] = "application/json"
+        c.request(method, path, data, h)
+        r = c.getresponse()
+        out = r.status, r.read()
+        c.close()
+        return out[0], (json.loads(out[1]) if out[1][:1] in (b"{", b"[") else out[1])
+
+    def sign_in(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        c.request("POST", "/api/ui/signin", json.dumps({"password": "pw"}).encode(),
+                  {"Host": self.auth, "Origin": f"http://{self.auth}", "Content-Type": "application/json"})
+        r = c.getresponse()
+        cookie = r.getheader("Set-Cookie").split(";")[0]
+        r.read()
+        c.close()
+        return cookie, self.req("GET", "/api/ui/session", cookie=cookie)[1]["csrf"]
+
+
+@pytest.fixture
+def page(tmp_path):
+    p = Page(tmp_path)
+    yield p
+    p.srv.shutdown()
+    p.srv.server_close()
+
+
+def today_name():
+    return dt.datetime.now(UTC).date().isoformat()
+
+
+def test_today_needs_sign_in(page):
+    assert page.req("GET", "/api/ui/today")[0] == 401
+
+
+def test_today_with_nothing_coming_up(page):
+    cookie, _ = page.sign_in()
+    code, d = page.req("GET", "/api/ui/today", cookie=cookie)
+    assert code == 200 and d["episode"] is None and d["folder"] == "episodes" and d["timezone"] == "UTC"
+
+
+def test_today_reads_the_episode(page):
+    episode(page.root, today_name(), log=[{"t": "2027-01-07T11:50:00+00:00", "step": "run start", "parts": 2,
+                                           "air_date": today_name(), "secret": "never shown"}])
+    cookie, _ = page.sign_in()
+    code, d = page.req("GET", "/api/ui/today", cookie=cookie)
+    assert code == 200 and d["episode"] == today_name() and d["isToday"]
+    assert [r["state"] for r in d["parts"]] in (["uploaded", "uploaded"], ["missed", "uploaded"], ["missed", "missed"])
+    assert [s["key"] for s in d["pipeline"]][0] == "plan"
+    assert d["runner"] == {"running": False, "what": None, "pid": None, "since": None, "stop": False}
+    assert d["activity"] == [{"t": "2027-01-07T11:50:00+00:00", "step": "run start", "parts": 2, "air_date": today_name()}]
+
+
+def test_today_reports_a_broken_upload_record(page):
+    ep = episode(page.root, today_name())
+    (ep / "air" / "jingles.json").write_text(json.dumps({"air_date": today_name(), "parts": [{"part": 2}]}))
+    cookie, _ = page.sign_in()
+    d = page.req("GET", "/api/ui/today", cookie=cookie)[1]
+    assert d["episode"] == today_name() and "parts must be 1..N" in d["error"] and "parts" not in d
+
+
+def test_stop_writes_the_stop_file_after_the_checks(page):
+    ep = episode(page.root, today_name())
+    cookie, csrf = page.sign_in()
+    assert page.req("POST", "/api/ui/stop", {"episode": ep.name}, cookie=cookie)[0] == 403              # no CSRF
+    assert page.req("POST", "/api/ui/stop", {"episode": ep.name}, cookie=cookie, csrf=csrf, origin=False)[0] == 403
+    assert not (ep / "air" / "STOP").exists()
+    code, d = page.req("POST", "/api/ui/stop", {"episode": ep.name}, cookie=cookie, csrf=csrf)
+    assert code == 200 and "A part already queued still plays" in d["message"]
+    assert (ep / "air" / "STOP").exists()
+    assert page.req("GET", "/api/ui/today", cookie=cookie)[1]["runner"]["stop"] is True
+
+
+@pytest.mark.parametrize("name", ["../episodes", "..", "2099-01-01", None, ["2027-01-07"]])
+def test_stop_refuses_anything_but_an_episode_folder(page, name):
+    cookie, csrf = page.sign_in()
+    assert page.req("POST", "/api/ui/stop", {"episode": name}, cookie=cookie, csrf=csrf)[0] == 404
+
+
+def test_note_is_appended_and_read_back(page):
+    ep = episode(page.root, today_name())
+    (ep / "NOTES.md").write_text("# Notes\n\n## the producer's own heading\n\nnot ours\n")
+    cookie, csrf = page.sign_in()
+    code, d = page.req("POST", "/api/ui/note", {"episode": ep.name, "text": "Fewer 'look,' openers.\r\n## fake heading\n\x07"},
+                       cookie=cookie, csrf=csrf)
+    assert code == 200
+    body = (ep / "NOTES.md").read_text()
+    assert body.startswith("# Notes\n") and "\\## fake heading" in body and "\x07" not in body
+    notes = page.req("GET", "/api/ui/today", cookie=cookie)[1]["notes"]
+    assert len(notes) == 1 and notes[0]["text"] == "Fewer 'look,' openers.\n\\## fake heading"
+
+
+@pytest.mark.parametrize("text,code", [("", 400), ("   \n ", 400), (None, 400), (7, 400), ("x" * 2001, 400),
+                                       ("x" * 2000, 200), ("ü" * 2000, 200)])
+def test_note_limits(page, text, code):
+    ep = episode(page.root, today_name())
+    cookie, csrf = page.sign_in()
+    assert page.req("POST", "/api/ui/note", {"episode": ep.name, "text": text}, cookie=cookie, csrf=csrf)[0] == code
+
+
+def test_station_read_reports_the_override_as_unknown_when_unreachable(page):
+    cookie, _ = page.sign_in()
+    d = page.req("GET", "/api/ui/station", cookie=cookie)[1]
+    assert d["reachable"] is False

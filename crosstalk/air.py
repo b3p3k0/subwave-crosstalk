@@ -321,30 +321,121 @@ def cmd_ids(cfg, a):
     return 0
 
 
+def write_stop(d):
+    """The one way a run is stopped from outside: the runner checks for this file before every step."""
+    (d / "STOP").write_text(dt.datetime.now().isoformat() + "\n")
+
+
 def cmd_stop(cfg, a):
     d = air_dir(a.episode)
-    (d / "STOP").write_text(dt.datetime.now().isoformat() + "\n")
+    write_stop(d)
     print(f"STOP written: nothing more will be pressed. A part already queued still plays. "
           f"To allow a run again, delete {d / 'STOP'}.")
     return 0
 
 
-def cmd_status(cfg, a):
-    d = air_dir(a.episode)
-    print("uploaded:", json.dumps(manifest(d)))
+def episode_status(ep):
+    """What the episode's air/ folder says, read only (never takes the lock): the upload record, the presses,
+    STOP, who holds run.lock, and the air log. `air status` and the web page both read this."""
+    d = Path(ep).resolve() / "air"
+    out = {"uploaded": manifest(d) if d.is_dir() else None, "pressed_raw": None, "pressed": [], "stop": False,
+           "holder": None, "log": False, "log_tail": [], "events": []}
     pressed = d / "pressed.json"
-    print("pressed:", pressed.read_text().strip() if pressed.exists() else "nothing")
-    print("STOP:", (d / "STOP").exists())
-    holder = "none"
+    if pressed.exists():
+        out["pressed_raw"] = pressed.read_text().strip()
+        try:
+            got = json.loads(out["pressed_raw"] or "[]")
+            out["pressed"] = [p for p in got if isinstance(p, dict)] if isinstance(got, list) else []
+        except ValueError:
+            pass
+    out["stop"] = (d / "STOP").exists()
     lockf = d / "run.lock"
     if lockf.exists():
         parts = lockf.read_text().split()
         if parts and Path(f"/proc/{parts[0]}").exists():
-            holder = " ".join(parts[1:2]) + f" (pid {parts[0]})"
-    print("in progress:", holder)
-    if (d / "air.log").exists():
+            out["holder"] = {"pid": parts[0], "what": " ".join(parts[1:2]), "since": lockf.stat().st_mtime}
+    logf = d / "air.log"
+    if logf.exists():
+        out["log"] = True
+        lines = logf.read_text().splitlines(keepends=True)
+        out["log_tail"] = lines[-8:]
+        events = []
+        for line in lines:
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                if rec.get("step") == "run start":
+                    events = []          # only the latest run counts
+                events.append(rec)
+        out["events"] = events
+    return out
+
+
+def part_states(cfg, ep, st, now=None):
+    """One row per part: planned and latest times, upload, press, on air, and a state:
+    not uploaded, uploaded, pressed, on air, finished, missed, stopped."""
+    ac = air_cfg(cfg)
+    tz = ac["tz"]
+    now = now if now is not None else time.time()
+    m = st["uploaded"] or {}
+    up = {p.get("part"): p for p in m.get("parts", [])}
+    try:
+        air_date = m.get("air_date") or episode_date(ep, None)
+    except SystemExit:
+        air_date = None
+    pressed = {p.get("part"): p for p in st["pressed"]}
+    on, done, stopped = {}, set(), None
+    for e in st["events"]:
+        step, part = e.get("step"), e.get("part")
+        if step == "ON AIR":
+            on[part] = e
+        elif step == "finished":
+            done.add(part)
+        elif step == "STOPPED":
+            stopped = e
+    rows = []
+    for i in range(max(len(ac["times"]), len(up))):
+        n = i + 1
+        planned = ac["times"][i] if i < len(ac["times"]) else None
+        latest = ac["latest"][i] if i < len(ac["latest"]) else None
+        late = False
+        if air_date and latest:
+            h, mi, *sec = (int(x) for x in latest.split(":"))
+            late = now > dt.datetime.combine(dt.date.fromisoformat(air_date), dt.time(h, mi, sec[0] if sec else 0),
+                                             tz).timestamp()
+        if n in done:
+            state = "finished"
+        elif n in on:
+            state = "on air"
+        elif n in pressed:
+            state = "pressed"
+        elif stopped:
+            state = "stopped"
+        elif late:
+            state = "missed"
+        elif n in up:
+            state = "uploaded"
+        else:
+            state = "not uploaded"
+        rows.append({"part": n, "planned": planned, "latest": latest, "filename": up.get(n, {}).get("filename"),
+                     "seconds": up.get(n, {}).get("seconds"), "pressedAt": pressed.get(n, {}).get("at"),
+                     "heardAt": on.get(n, {}).get("startedAt"), "state": state})
+    return rows
+
+
+def cmd_status(cfg, a):
+    air_dir(a.episode)
+    st = episode_status(a.episode)
+    print("uploaded:", json.dumps(st["uploaded"]))
+    print("pressed:", st["pressed_raw"] if st["pressed_raw"] is not None else "nothing")
+    print("STOP:", st["stop"])
+    h = st["holder"]
+    print("in progress:", f"{h['what']} (pid {h['pid']})" if h else "none")
+    if st["log"]:
         print("log tail:")
-        print("".join((d / "air.log").read_text().splitlines(keepends=True)[-8:]), end="")
+        print("".join(st["log_tail"]), end="")
     return 0
 
 
