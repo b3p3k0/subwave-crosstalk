@@ -165,7 +165,8 @@ class EpisodeLock:
     """One process at a time per episode: upload, cleanup and run all take it."""
 
     def __init__(self, d, what):
-        self.f = open(d / "run.lock", "a+")       # not "w": a refused attempt must not wipe the holder's record
+        # Opened without truncating: a refused attempt must not wipe the holder's record.
+        self.f = os.fdopen(os.open(d / "run.lock", os.O_WRONLY | os.O_CREAT, 0o644), "w")
         try:
             fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

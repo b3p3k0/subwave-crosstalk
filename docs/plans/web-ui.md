@@ -146,6 +146,7 @@ Review: each card is reviewed by a model from a different vendor before the next
   (it used to print the lines before it). Both end with the same error.
 - Whether a run holds the episode comes from `/proc/locks` (Linux); elsewhere a live pid is taken at its word.
 - The air log and NOTES.md are read whole on every poll. They are per episode and small.
+- Activity text shortens absolute paths to their last part; a quoted path with spaces in it can still show folder names.
 - No test drives Today, Note and Stop during a live run against a fake station; that comes with U5's test station.
 
 ## Later slices (not planned yet)

@@ -16,6 +16,7 @@ from crosstalk import air, episodes
 from crosstalk.ui import server as ui
 
 UTC = ZoneInfo("UTC")
+LINUX_LOCKS = pytest.mark.skipif(not Path("/proc/locks").exists(), reason="reads /proc/locks (Linux)")
 
 
 def cfg_for(tmp_path, **ui_extra):
@@ -68,6 +69,7 @@ def old_status(ep):
 
 
 @pytest.mark.parametrize("kind", ["empty", "full", "empty-log", "stale-lock"])
+@LINUX_LOCKS
 def test_air_status_prints_what_it_always_did(tmp_path, capsys, kind):
     if kind == "empty":
         ep = tmp_path / "2027-01-07"
@@ -87,6 +89,7 @@ def test_air_status_prints_what_it_always_did(tmp_path, capsys, kind):
         held.f.close()
 
 
+@LINUX_LOCKS
 def test_a_live_pid_that_does_not_hold_the_lock_is_not_a_holder(tmp_path, capsys):
     """Changed on purpose (2026-12-29): a reused pid used to show as "in progress"."""
     ep = episode(tmp_path)
@@ -132,6 +135,7 @@ def test_pressed_json_alone_is_not_a_press(tmp_path):
     assert states(cfg, ep, at("2027-01-07", "12:01")) == ["stopped", "stopped"]
 
 
+@LINUX_LOCKS
 def test_a_recorded_press_is_pressing_only_while_a_run_holds_the_episode(tmp_path):
     cfg = cfg_for(tmp_path)
     ep = episode(tmp_path, pressed=[{"part": 1, "at": 1}], log=[{"step": "run start"}])
@@ -349,12 +353,13 @@ def test_activity_never_shows_paths_above_the_folder(page):
 
 def test_activity_shortens_other_absolute_paths(page):
     episode(page.root, today_name(), log=[{"t": "2027-01-07T12:00:00+00:00", "step": "STOPPED",
-            "reason": "part 1: the station refused to play it: 404 /srv/subwave/library/part1.wav (see http://x/a/b)"}])
+            "reason": "part 1: the station refused to play it: 404 path:/srv/subwave/library/part1.wav (see http://x/a/b)"}])
     cookie, _ = page.sign_in()
     reason = page.req("GET", "/api/ui/today", cookie=cookie)[1]["activity"][0]["reason"]
     assert "/srv" not in reason and "…/part1.wav" in reason and "http://x/a/b" in reason
 
 
+@LINUX_LOCKS
 def test_a_refused_lock_leaves_the_holder_on_record(tmp_path, capsys):
     ep = episode(tmp_path)
     run = air.EpisodeLock(ep / "air", "run")
@@ -455,6 +460,7 @@ def test_writes_never_go_through_links(page, tmp_path):
     assert list(elsewhere.iterdir()) == []
 
 
+@LINUX_LOCKS
 def test_a_held_lock_shows_what_holds_it_and_the_page_never_takes_it(page):
     ep = episode(page.root, today_name())
     lock = air.EpisodeLock(ep / "air", "upload")

@@ -503,7 +503,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         text = text.replace(str(self.st.episodes), self.st.episodes.name)
         text = text.replace(str(Path.home()), "~")
         # Any other absolute path (the station's, a library's) shows as its last part only.
-        return re.sub(r"(?<![\w.~:/-])/(?:[^\s/'\"]+/)+([^\s/'\"]*)", r"…/\1", text)
+        return re.sub(r"(?<![\w.~/-])/(?:[^\s/'\"]+/)+([^\s/'\"]*)", r"…/\1", text)
 
     def _read_today(self):
         try:
