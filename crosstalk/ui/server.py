@@ -501,7 +501,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _scrub(self, text):
         """No paths above the episodes folder, and no home folder, in anything the page shows."""
         text = text.replace(str(self.st.episodes), self.st.episodes.name)
-        return text.replace(str(Path.home()), "~")
+        text = text.replace(str(Path.home()), "~")
+        # Any other absolute path (the station's, a library's) shows as its last part only.
+        return re.sub(r"(?<![\w.~:/-])/(?:[^\s/'\"]+/)+([^\s/'\"]*)", r"…/\1", text)
 
     def _read_today(self):
         try:

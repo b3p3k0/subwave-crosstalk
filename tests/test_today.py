@@ -347,6 +347,36 @@ def test_activity_never_shows_paths_above_the_folder(page):
     assert str(page.root) not in reason and str(Path.home()) not in reason and "episodes/x/air/a" in reason
 
 
+def test_activity_shortens_other_absolute_paths(page):
+    episode(page.root, today_name(), log=[{"t": "2027-01-07T12:00:00+00:00", "step": "STOPPED",
+            "reason": "part 1: the station refused to play it: 404 /srv/subwave/library/part1.wav (see http://x/a/b)"}])
+    cookie, _ = page.sign_in()
+    reason = page.req("GET", "/api/ui/today", cookie=cookie)[1]["activity"][0]["reason"]
+    assert "/srv" not in reason and "…/part1.wav" in reason and "http://x/a/b" in reason
+
+
+def test_a_refused_lock_leaves_the_holder_on_record(tmp_path, capsys):
+    ep = episode(tmp_path)
+    run = air.EpisodeLock(ep / "air", "run")
+    try:
+        with pytest.raises(SystemExit):
+            air.EpisodeLock(ep / "air", "cleanup")
+        h = air.episode_status(ep)["holder"]
+        assert h and h["what"] == "run" and h["pid"] == str(os.getpid())
+    finally:
+        run.f.close()
+
+
+def test_pressing_only_during_a_run_not_a_cleanup(tmp_path):
+    cfg = cfg_for(tmp_path)
+    ep = episode(tmp_path, pressed=[{"part": 1, "at": 1}], log=[{"step": "run start"}])
+    lock = air.EpisodeLock(ep / "air", "cleanup")
+    try:
+        assert states(cfg, ep, at("2027-01-07", "12:01"))[0] == "uncertain"
+    finally:
+        lock.f.close()
+
+
 def test_a_fifo_in_place_of_notes_is_refused_without_hanging(page):
     ep = episode(page.root, today_name())
     os.mkfifo(ep / "NOTES.md")

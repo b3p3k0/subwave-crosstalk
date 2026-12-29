@@ -165,11 +165,14 @@ class EpisodeLock:
     """One process at a time per episode: upload, cleanup and run all take it."""
 
     def __init__(self, d, what):
-        self.f = open(d / "run.lock", "w")
+        self.f = open(d / "run.lock", "a+")       # not "w": a refused attempt must not wipe the holder's record
         try:
             fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            self.f.close()
             raise SystemExit(f"cannot {what}: another upload, cleanup or run holds this episode")
+        self.f.seek(0)
+        self.f.truncate()
         self.f.write(f"{os.getpid()} {what}\n")
         self.f.flush()
 
@@ -373,6 +376,18 @@ def _archived(d):
         return None
 
 
+def _alive(pid):
+    if Path("/proc").is_dir():
+        return Path(f"/proc/{pid}").exists()
+    try:                                          # no /proc (macOS, BSD): ask the kernel
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, ValueError, OverflowError):
+        return False
+
+
 def episode_status(ep):
     """What the episode's air/ folder says, read only (never takes the lock): the upload record, the presses,
     STOP, who holds run.lock, and the air log. `air status` and the web page both read this."""
@@ -393,7 +408,7 @@ def episode_status(ep):
     if lockf.exists():
         parts = lockf.read_text().split()
         # A live pid is not proof (pids are reused): ask the kernel whether the lock is held, when it can say.
-        if parts and Path(f"/proc/{parts[0]}").exists() and _flock_held(lockf) is not False:
+        if parts and _alive(parts[0]) and _flock_held(lockf) is not False:
             out["holder"] = {"pid": parts[0], "what": " ".join(parts[1:2]), "since": lockf.stat().st_mtime}
     logf = d / "air.log"
     if logf.exists():
@@ -472,7 +487,8 @@ def part_states(cfg, ep, st, now=None):
             elif n in pressed:
                 state = "pressed"
             else:                        # recorded before the press, no press logged (yet)
-                state = "stopped" if stopped else ("pressing" if st["holder"] else "uncertain")
+                running = (st["holder"] or {}).get("what") == "run"
+                state = "stopped" if stopped else ("pressing" if running else "uncertain")
         elif stopped:
             state = "missed" if n == late_part else "stopped"
         elif late:
