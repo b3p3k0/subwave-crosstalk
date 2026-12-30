@@ -141,6 +141,246 @@ def pipeline(ep, n_parts, rows, status):
     return out
 
 
+# ---- reading an episode's files for the Episodes page. Read only. Names come from fixed patterns, never from
+# the page; every file is opened without following links, must be a plain file inside the folder, and is cut
+# off at a size limit.
+
+MAX_TEXT = 256 * 1024
+MAX_FILES = 40
+TAB_NAMES = ("plan", "facts", "drafts", "script", "review", "audio", "air", "sources")
+PLAN_NAME = re.compile(r"part([1-9]\d?)\.json", re.ASCII)
+SCRIPT_NAME = re.compile(r"part([1-9]\d?)\.txt", re.ASCII)
+DRAFT_NAME = re.compile(r"part([1-9]\d?)-s(-?\d{1,9})\.txt", re.ASCII)
+REVIEW_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(md|txt)", re.ASCII)
+FACT_LINE = re.compile(r"\s*([A-Z]+\d*-[0-9A-Z]+[a-z]?)\b[\s:.)-]*(.*)")
+TAG = re.compile(r"\[([^\]\n]{1,60})\]")
+FACT_ID = re.compile(r"[A-Z]+\d*(?:-[0-9A-Z]+[a-z]?)?")
+
+
+def inside(ep, f):
+    """F is a plain file inside the episode folder, reached without links."""
+    try:
+        real, root = Path(f).resolve(strict=True), Path(ep).resolve(strict=True)
+    except OSError:
+        return False
+    return root in real.parents and real == Path(f).absolute() and Path(f).is_file()
+
+
+def read_text(ep, rel, limit=None):
+    """(text, truncated) for EP/REL, or None when it is missing, a link, or not a plain file."""
+    limit = limit or MAX_TEXT
+    f = Path(ep) / rel
+    if not inside(ep, f):
+        return None
+    try:
+        fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            return None
+        raw = fh.read(limit + 1)
+    return raw[:limit].decode("utf-8", errors="replace"), len(raw) > limit
+
+
+def read_json(ep, rel):
+    got = read_text(ep, rel)
+    if got is None:
+        return None
+    if got[1]:
+        raise ValueError(f"{rel} is too big to read here")
+    return json.loads(got[0])
+
+
+def listing(ep, sub, rx):
+    """Plain files in EP/SUB whose whole name matches RX, as (match, name), sorted; at most MAX_FILES."""
+    d = Path(ep) / sub
+    if d.is_symlink() or not d.is_dir():
+        return []
+    out = []
+    for f in d.iterdir():
+        m = rx.fullmatch(f.name)
+        if m and inside(ep, f):
+            out.append((m, f.name))
+    return sorted(out, key=lambda x: [int(g) if g and g.lstrip("-").isdigit() else (g or "") for g in x[0].groups()]
+                  or [x[1]])[:MAX_FILES]
+
+
+def headline(ep):
+    """The first line of PLAN.md after `crosstalk new`'s template, as a title for lists; None if there is none."""
+    got = read_text(ep, "PLAN.md", 16 * 1024)
+    for line in (got[0] if got else "").splitlines():
+        line = re.sub(r"^(\d+[.)]\s+)", "", line.strip().lstrip("#*->").strip())
+        if line and not line.startswith("Episode ") and not line.startswith("Lineup, part jobs and lengths"):
+            return line[:90] + ("…" if len(line) > 90 else "")
+    return None
+
+
+def plan_facts(plan):
+    """The facts field of a plan as [(id, text)], in order."""
+    field = plan.get("facts", "") if isinstance(plan, dict) else ""
+    if isinstance(field, list):
+        field = "\n".join(str(x) for x in field)
+    out = []
+    for line in str(field).splitlines():
+        m = FACT_LINE.fullmatch(line)
+        if m:
+            out.append((m.group(1), m.group(2).strip()))
+    return out
+
+
+def tags_in(text):
+    """Fact IDs carried in [brackets], in order of first use."""
+    seen = []
+    for tag in TAG.findall(text):
+        for fid in FACT_ID.findall(tag):
+            if "-" in fid and fid not in seen:
+                seen.append(fid)
+    return seen
+
+
+def _plans(ep):
+    out = {}
+    for m, name in listing(ep, "plans", PLAN_NAME):
+        n = int(m.group(1))
+        try:
+            plan = read_json(ep, f"plans/{name}")
+            out[n] = {"plan": plan if isinstance(plan, dict) else {}, "error": None if isinstance(plan, dict)
+                      else "not a JSON object"}
+        except ValueError as e:
+            out[n] = {"plan": {}, "error": f"can't read {name}: {e}"}
+    return out
+
+
+def _scripts(ep):
+    out = {}
+    for m, name in listing(ep, "script", SCRIPT_NAME):
+        got = read_text(ep, f"script/{name}")
+        if got:
+            out[int(m.group(1))] = got
+    return out
+
+
+def _doc(ep, rel):
+    got = read_text(ep, rel)
+    return {"name": rel, "text": got[0], "truncated": got[1]} if got else None
+
+
+def tab(ep, name):
+    """What one tab of an episode shows, read from its folder. Air is read by the server (it needs the config)."""
+    ep = Path(ep)
+    if name == "plan":
+        parts = []
+        for n, p in sorted(_plans(ep).items()):
+            plan = p["plan"]
+            sides = plan.get("sides") if isinstance(plan.get("sides"), dict) else {}
+            panel = plan.get("panel") if isinstance(plan.get("panel"), list) else []
+            parts.append({"part": n, "error": p["error"], "minutes": plan.get("minutes"),
+                          "panel": [str(x) for x in panel], "brief": str(plan.get("brief") or ""),
+                          "sides": {str(k): str(v) for k, v in sides.items()}, "heard": str(plan.get("heard") or ""),
+                          "facts": [{"id": i, "text": t} for i, t in plan_facts(plan)]})
+        return {"planMd": _doc(ep, "PLAN.md"), "parts": parts, "notes": read_notes(ep)}
+    if name == "facts":
+        plans, scripts = _plans(ep), _scripts(ep)
+        used = {n: tags_in(t[0]) for n, t in scripts.items()}
+        facts, seen = [], {}
+        for n, p in sorted(plans.items()):
+            for fid, text in plan_facts(p["plan"]):
+                if fid not in seen:
+                    seen[fid] = {"id": fid, "text": text, "plannedIn": [], "usedIn": []}
+                    facts.append(seen[fid])
+                seen[fid]["plannedIn"].append(n)
+        stray = []
+        for n, ids in sorted(used.items()):
+            for fid in ids:
+                if fid in seen:
+                    if n not in seen[fid]["usedIn"]:
+                        seen[fid]["usedIn"].append(n)
+                else:
+                    stray.append({"part": n, "id": fid})
+        return {"factsMd": _doc(ep, "FACTS.md"), "facts": facts, "notInPlan": stray}
+    if name == "drafts":
+        drafts = []
+        for m, fname in listing(ep, "writing", DRAFT_NAME):
+            n, seed = int(m.group(1)), int(m.group(2))
+            got = read_text(ep, f"writing/{fname}")
+            req = None
+            try:
+                r = read_json(ep, f"writing/request-part{n}-s{seed}.json")
+                if isinstance(r, dict):
+                    req = {k: r.get(k) for k in ("model", "seed", "temperature", "top_p", "max_tokens")
+                           if isinstance(r.get(k), (str, int, float))}
+            except ValueError:
+                req = None
+            drafts.append({"part": n, "seed": seed, "name": fname, "text": got[0] if got else "",
+                           "truncated": bool(got and got[1]), "request": req})
+        return {"drafts": drafts}
+    if name == "script":
+        plans = _plans(ep)
+        parts = []
+        for n, (text, cut) in sorted(_scripts(ep).items()):
+            known = dict(plan_facts(plans.get(n, {}).get("plan", {})))
+            ids = tags_in(text)
+            parts.append({"part": n, "text": text, "truncated": cut,
+                          "facts": {i: known[i] for i in ids if i in known}, "missing": [i for i in ids if i not in known]})
+        return {"parts": parts, "editNotes": _doc(ep, "EDIT-NOTES.md")}
+    if name == "review":
+        return {"files": [d for d in (_doc(ep, f"review/{fname}") for _, fname in listing(ep, "review", REVIEW_NAME)) if d]}
+    if name == "audio":
+        parts = []
+        for n in sorted(_audio_parts(ep)):
+            item = {"part": n, "summary": None, "flagged": [], "error": None}
+            try:
+                rep = read_json(ep, f"audio/part{n}/report.json")
+            except ValueError as e:
+                rep, item["error"] = None, f"can't read report.json: {e}"
+            if isinstance(rep, dict):
+                summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+                item["summary"] = {k: summ.get(k) for k in ("sentences", "flags", "duration_s", "I_LUFS", "peak_dBFS", "LRA")
+                                   if isinstance(summ.get(k), (int, float))}
+                for s in rep.get("sentences") or []:
+                    if isinstance(s, dict) and s.get("flag"):
+                        takes = s.get("takes") if isinstance(s.get("takes"), list) else []
+                        pick = s.get("chosen") if isinstance(s.get("chosen"), int) else 0
+                        take = takes[pick] if 0 <= pick < len(takes) and isinstance(takes[pick], dict) else {}
+                        item["flagged"].append({"n": s.get("n"), "who": str(s.get("who") or ""), "text": str(s.get("text") or ""),
+                                                "heard": str(take.get("heard") or ""), "sim": take.get("sim")})
+                        if len(item["flagged"]) >= 200:
+                            break
+            parts.append(item)
+        return {"parts": parts}
+    if name == "sources":
+        marker = None
+        try:
+            m = read_json(ep, "air/sources.json")
+            if isinstance(m, dict):
+                marker = {"stage": str(m.get("stage") or "after air"), "at": str(m.get("at") or ""),
+                          "folder": Path(str(m.get("out") or "")).name}
+        except ValueError:
+            marker = {"stage": "unreadable", "at": "", "folder": ""}
+        plans, parts = _plans(ep), []
+        for n, (text, _) in sorted(_scripts(ep).items()):
+            known = dict(plan_facts(plans.get(n, {}).get("plan", {})))
+            parts.append({"part": n, "facts": [{"id": i, "text": known.get(i), "missing": i not in known}
+                                               for i in tags_in(text)]})
+        site = [d for d in (_doc(ep, f"site/{f}") for f in ("facts-used.md", "transcript.txt")) if d]
+        return {"marker": marker, "parts": parts, "site": site}
+    raise KeyError(name)
+
+
+def _audio_parts(ep):
+    """Parts with an audio/partN folder (not a link)."""
+    d = Path(ep) / "audio"
+    if d.is_symlink() or not d.is_dir():
+        return set()
+    out = set()
+    for f in d.iterdir():
+        m = re.fullmatch(r"part([1-9]\d?)", f.name, re.ASCII)
+        if m and f.is_dir() and not f.is_symlink():
+            out.add(int(m.group(1)))
+    return set(sorted(out)[:MAX_FILES])
+
+
 # ---- notes: each entry is a heading the page owns and a fenced block, so nothing in a note is read as
 # Markdown (no headings, links or images) and the block's edges are unambiguous.
 

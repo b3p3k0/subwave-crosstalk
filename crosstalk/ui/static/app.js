@@ -2,10 +2,8 @@
 // The Today page. Polls this server (never the station directly) every 3 s while the tab is visible,
 // as Subwave's Dash does. No framework, no build step. Everything shown is set with textContent.
 "use strict";
+// Needs common.js first.
 
-const $ = (name) => document.querySelector(`[data-bind="${name}"]`);
-const act = (name) => document.querySelector(`[data-action="${name}"]`);
-let csrf = null;
 let failures = 0;
 let timer = null;
 const inFlight = {};     // per read: one at a time, so a slow one never stacks up or blocks the other
@@ -33,69 +31,10 @@ const STATE = {
 };
 const BUSY = { run: "Running", upload: "Uploading", cleanup: "Cleaning up" };
 
-function text(name, value) {
-  const el = $(name);
-  if (el) el.textContent = value;
-}
-
-function el(tag, cls, content) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (content != null) e.textContent = content;
-  return e;
-}
-
-function badge(label, kind, dot) {
-  const b = el("span", `badge ${kind || ""}`.trim());
-  if (dot) b.appendChild(el("span", "dot"));
-  b.appendChild(document.createTextNode(label));
-  return b;
-}
-
-function toast(msg, kind = "ok", ms = 4000) {
-  const box = document.querySelector(".toasts");
-  const t = el("div", `toast ${kind}`, msg);
-  box.appendChild(t);
-  setTimeout(() => t.remove(), ms);
-}
-
-async function api(path, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
-  if (opts.method === "POST") {
-    headers["Content-Type"] = "application/json";
-    if (csrf) headers["X-Crosstalk-Csrf"] = csrf;
-  }
-  const ctl = new AbortController();
-  const stop = setTimeout(() => ctl.abort(), 20000);  // a read that never answers must not freeze the page
-  try {
-    const r = await fetch(path, Object.assign({}, opts, { headers, credentials: "same-origin", cache: "no-store",
-                                                          signal: ctl.signal }));
-    if (r.status === 401) {
-      location.assign("/");  // the server shows the sign-in page there
-      throw new Error("signed out");
-    }
-    const body = await r.json().catch(() => ({}));  // inside the timeout: a stalled body must not freeze us
-    if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
-    return body;
-  } finally {
-    clearTimeout(stop);
-  }
-}
-
 // ---- times, in the station's zone (the part times in the config are the station's)
 
 function zone() {
   return (today && today.timezone) || undefined;
-}
-
-function clockOf(ms) {
-  if (ms == null) return "—";
-  try {
-    return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit",
-                                                 hour12: false, timeZone: zone() });
-  } catch (e) {
-    return new Date(ms).toLocaleTimeString([], { hour12: false });
-  }
 }
 
 function dayOf(ms) {
@@ -118,11 +57,6 @@ function length(sec) {
   if (sec == null) return "—";
   const s = Math.round(sec);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-function longDate(name) {
-  return new Date(`${name}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric",
-                                                                    month: "long", timeZone: "UTC" });
 }
 
 // ---- the station strip
@@ -203,6 +137,7 @@ function renderToday(d) {
   const zoneChanged = !today || today.timezone !== d.timezone;
   today = d;
   todayOk = true;
+  stationZone = zone();
   if (zoneChanged && station && station.stationAt) text("clock", clockOf(Date.parse(station.stationAt)).slice(0, 5));
   const err = $("todayError");
   err.hidden = !d.error;
@@ -506,23 +441,10 @@ function wireDialogs() {
 }
 
 async function start() {
-  const s = await api("/api/ui/session");
-  csrf = s.csrf;
-  text("version", s.version);
-  if (s.station) text("station", s.station);
+  const s = await startShell();
   if (s.show) showName = s.show;
   text("epTitle", showName);
   document.title = `Today · ${showName}`;
-  $("plainLan").hidden = !s.plainLan;
-  if (s.stationAdmin) {
-    const a = $("stationAdmin");
-    a.href = s.stationAdmin;
-    a.hidden = false;
-  }
-  act("signout").addEventListener("click", async () => {
-    await api("/api/ui/signout", { method: "POST", body: "{}" }).catch(() => {});
-    location.reload();
-  });
   wireDialogs();
   document.addEventListener("visibilitychange", schedule);
   schedule();

@@ -36,6 +36,7 @@ MAX_AUDIO = 64 * 1024 * 1024
 MAX_SCRIPT = 200_000
 EVENT_FIELDS = ("t", "step", "part", "parts", "air_date", "reason", "note", "error")
 MAX_THREADS = 32
+MAX_LISTED = 100           # aired episodes in the list; older ones are counted, not shown
 READ_TIMEOUT = 15
 # A reverse proxy adds one of these. Seeing one on a page that has no password means the page is being
 # served to someone who isn't on this machine.
@@ -381,6 +382,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(400, "could not read the request")
         if path == "/":
             return self._page("index.html" if self._signed_in() else "signin.html")
+        if path == "/episodes":
+            return self._page("episodes.html" if self._signed_in() else "signin.html")
         if path.startswith("/static/"):
             name = path[len("/static/"):]
             if name.endswith(".html"):          # the pages are served at / only, after the sign-in check
@@ -400,6 +403,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._today()
         if path == "/api/ui/part":
             return self._part()
+        if path == "/api/ui/episodes":
+            return self._episodes()
+        if path == "/api/ui/episode":
+            return self._episode_tab()
         return self._error(404, "not found")
 
     def do_POST(self):
@@ -563,12 +570,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     @staticmethod
     def _inside(ep, f):
-        """F is a plain file inside the episode folder, reached without links."""
-        try:
-            real, root = f.resolve(strict=True), ep.resolve(strict=True)
-        except OSError:
-            return False
-        return root in real.parents and real == f.absolute() and f.is_file()
+        return episodes.inside(ep, f)
 
     @classmethod
     def _audio_of(cls, ep, n):
@@ -627,6 +629,122 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk)
                 left -= len(chunk)
+
+    # -- the Episodes page (read only)
+
+    def _air_read(self, ep, ac):
+        """Status and part rows for one folder, or (None, None, error)."""
+        try:
+            st = air.episode_status(ep)
+            return st, air.part_states(self.st.cfg, ep, st), None
+        except (SystemExit, OSError, ValueError, TypeError, AttributeError) as e:
+            return None, None, f"Can't read this episode's air folder: {self._plain(e)}"
+
+    @staticmethod
+    def _finished(st, rows):
+        """The latest run logged an end, or every part has played: the episode is behind us."""
+        steps = [e.get("step") for e in (st or {}).get("events") or []]
+        if "run start" in steps:
+            steps = steps[len(steps) - 1 - steps[::-1].index("run start"):]
+        return any(x in ("run done", "STOPPED") for x in steps) or (bool(rows) and all(r["state"] == "finished" for r in rows))
+
+    def _episodes(self):
+        """Every date folder: the next to air on top, then later ones, then aired ones, newest first."""
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        try:
+            ac = air.air_cfg(self.st.cfg)
+        except SystemExit as e:
+            return self._send(200, {"episodes": [], "error": f"The [air] part of the config needs fixing: {e}. "
+                                                              "Fix it, then restart `crosstalk ui`."})
+        today = dt.datetime.now(ac["tz"]).date()
+        n_parts = len(ac["times"])
+        upcoming, aired = [], []
+        for day, ep in episodes.dated(self.st.episodes):
+            (upcoming if day >= today else aired).append((day, ep))
+        aired.reverse()
+        hidden = max(0, len(aired) - MAX_LISTED)
+        rows = []
+        for day, ep in upcoming + aired[:MAX_LISTED]:
+            row = {"episode": ep.name, "isToday": day == today}
+            try:
+                row["headline"] = episodes.headline(ep)
+                st, parts, err = self._air_read(ep, ac)
+                row["error"] = err
+                parts = parts or []
+                steps = episodes.pipeline(ep, n_parts, parts, st)
+                row["steps"] = [{"key": x["key"], "label": x["label"], "done": x["done"],
+                                 "partway": bool(x["count"]) and not x["done"]} for x in steps]
+                on = [r["part"] for r in parts if r["state"] == "on air"]
+                played = sum(1 for r in parts if r["state"] == "finished")
+                done = day < today or (day == today and self._finished(st, parts))
+                row["onAir"] = on[0] if on else None
+                row["group"] = "aired" if done and not on else "upcoming"
+                planned = next((x["count"] for x in steps if x["key"] == "plan"), 0)
+                stage = episodes.sources_stage(ep)
+                if on:
+                    row["status"] = f"on air now, part {on[0]} of {len(parts)}"
+                elif done:
+                    row["status"] = (f"aired, {played} of {len(parts)} parts" if played else "nothing aired")
+                    if stage in ("after air", "all parts"):
+                        row["status"] += " · sources page up"
+                elif planned:
+                    row["status"] = f"{planned} of {n_parts} plans written"
+                else:
+                    row["status"] = "folder made"
+            except Exception as e:                  # one bad folder must not take the list down
+                row.update(group="aired" if day < today else "upcoming", error=self._plain(e), steps=[],
+                           status="can't read this folder")
+            rows.append(row)
+        nxt = next((r for r in rows if r["group"] == "upcoming"), None)
+        if nxt:
+            nxt["next"] = True
+        up = [r for r in rows if r["group"] == "upcoming"]
+        done = sorted((r for r in rows if r["group"] == "aired"), key=lambda r: r["episode"], reverse=True)
+        return self._send(200, {"today": today.isoformat(), "timezone": ac["tz"].key, "folder": self.st.episodes.name,
+                                "parts": n_parts, "episodes": up + done, "olderHidden": hidden})
+
+    def _episode_tab(self):
+        """One tab of one episode, read from its folder."""
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        ep = episodes.by_name(self.st.episodes, (q.get("episode") or [""])[0])
+        name = (q.get("tab") or [""])[0]
+        if not ep or name not in episodes.TAB_NAMES:
+            return self._error(404, "not found")
+        out = {"episode": ep.name, "tab": name, "headline": None}
+        try:
+            out["headline"] = episodes.headline(ep)
+            if name == "air":
+                ac = air.air_cfg(self.st.cfg)
+                st, rows, err = self._air_read(ep, ac)
+                out["error"] = err
+                if rows is not None:
+                    for r in rows:
+                        audio = self._audio_of(ep, r["part"])
+                        r["hasScript"] = self._inside(ep, ep / "script" / f"part{r['part']}.txt")
+                        r["hasAudio"] = audio is not None
+                    h = st["holder"]
+                    out.update(parts=rows, runner={"busy": h["what"] if h else None,
+                                                   "since": h["since"] if h else None, "stop": st["stop"]},
+                               activity=[{k: self._scrub(e[k]) if isinstance(e[k], str) else e[k]
+                                          for k in EVENT_FIELDS if k in e} for e in st["events"][-60:]][::-1])
+            else:
+                out.update(episodes.tab(ep, name))
+                if name == "audio":
+                    for p in out["parts"]:
+                        found = self._audio_of(ep, p["part"])
+                        p["hasAudio"], p["audioName"] = found is not None, found[0].name if found else None
+        except SystemExit as e:
+            out["error"] = f"The [air] part of the config needs fixing: {e}."
+        except Exception as e:                      # one bad file must not take the page down
+            out["error"] = f"Can't read this tab: {self._plain(e)}"
+        try:
+            out["timezone"] = air.air_cfg(self.st.cfg)["tz"].key
+        except SystemExit:
+            out["timezone"] = None
+        return self._send(200, out)
 
     def _episode(self, body):
         return episodes.by_name(self.st.episodes, body.get("episode"))

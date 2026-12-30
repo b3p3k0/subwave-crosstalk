@@ -182,6 +182,59 @@ h1, h2, h3, p { margin: 0; }
 dialog.dialog.wide { width: min(760px, calc(100vw - 32px)); }
 .dialog audio { width: 100%; }
 
+/* ---- Episodes: the list, the tabs, documents, the script */
+.crumb-link { text-decoration: none; }
+.crumb-link:hover { color: var(--ink); }
+.note-text.err { color: var(--destructive); }
+.pad { padding: 10px 14px; }
+.right { text-align: right; }
+.table.eps tr.group td { padding: 8px 14px; background: var(--bar-bg); font-size: 9px; font-weight: 700; letter-spacing: .22em;
+  text-transform: uppercase; color: var(--muted); }
+.ep-title { font-weight: 700; }
+.mini-steps { display: flex; gap: 3px; }
+.mini-steps .sq { width: 11px; height: 11px; border: 1px solid var(--ink); }
+.mini-steps .sq.done { background: var(--ink); }
+.mini-steps .sq.part { border-color: var(--accent); background: linear-gradient(135deg, var(--accent) 50%, transparent 50%); }
+.tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--ink); background: var(--bar-bg); }
+.tabs .tab { padding: 10px 14px; border-right: 1px solid var(--separator-strong); font-size: 10px; font-weight: 700;
+  letter-spacing: .2em; text-transform: uppercase; color: var(--muted); text-decoration: none; }
+.tabs .tab:hover { color: var(--ink); }
+.tabs .tab.on { color: var(--ink); background: var(--card-bg); box-shadow: inset 0 -2px 0 var(--accent); }
+.tab-body { display: grid; gap: 0; }
+.doc { border-bottom: 1px solid var(--line); }
+.doc:last-child { border-bottom: 0; }
+.doc .card-head { display: flex; align-items: center; }
+.doc .head-btn { margin-left: auto; }
+.doc-body { padding: 14px 18px; display: grid; gap: 12px; min-width: 0; }
+.sub-h { margin: 4px 0 0; font-size: 10px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
+.script-text.brief { max-height: none; }
+.seg { display: inline-flex; margin: 12px 18px; border: 1px solid var(--ink); justify-self: start; }
+.seg-b { padding: 6px 12px; font-size: 10px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase;
+  border-right: 1px solid var(--ink); }
+.seg-b:last-child { border-right: 0; }
+.seg-b.on { background: var(--ink); color: var(--bg); }
+.chip { display: inline-block; margin: 0 2px; padding: 0 5px; border: 1px solid var(--ink); font-family: var(--mono-font);
+  font-size: 11px; line-height: 1.5; vertical-align: 1px; }
+button.chip:hover { background: var(--ink); color: var(--bg); }
+.chip.err, .facts li.err .chip { border-color: var(--destructive); color: var(--destructive); }
+.facts { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; }
+.script-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; border-top: 1px solid var(--line); }
+.script-lines { min-width: 0; }
+.s-line { padding: 10px 18px; border-bottom: 1px solid var(--separator-strong); font-size: 14px; line-height: 1.65; }
+.s-line .who { margin-right: 8px; font-size: 10px; font-weight: 700; letter-spacing: .18em; }
+.s-line.comment { color: var(--muted); font-size: 12px; white-space: pre-wrap; }
+.fact-side { padding: 14px; border-left: 1px solid var(--line); display: grid; gap: 8px; align-content: start;
+  position: sticky; top: 44px; align-self: start; }
+.fact-side .k { font-size: 10px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
+.md { display: grid; gap: 10px; font-size: 13px; min-width: 0; }
+.md h3, .md h4, .md h5, .md h6 { margin: 6px 0 0; font-size: 13px; font-weight: 800; }
+.md h3 { font-size: 15px; }
+.md ul, .md ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.md code { font-family: var(--mono-font); font-size: 12px; }
+.md .md-table td, .md .md-table th { vertical-align: top; }
+.md .md-table td:first-child { white-space: nowrap; }
+.md-pre { margin: 0; padding: 10px; border: 1px solid var(--separator-strong); white-space: pre-wrap; font-family: var(--mono-font); font-size: 12px; }
+
 /* ---- dialogs (ui/alert-dialog.tsx, ui/dialog.tsx), on the native <dialog> */
 dialog.dialog { width: min(460px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--ink); background: var(--bg); color: var(--ink); }
 dialog.dialog::backdrop { background: color-mix(in oklab, var(--ink) 35%, transparent); }
@@ -204,5 +257,7 @@ dialog.dialog::backdrop { background: color-mix(in oklab, var(--ink) 35%, transp
   .run-strip { grid-template-columns: 1fr 1fr; }
   .grid2 { grid-template-columns: 1fr; }
   .steps { grid-template-columns: repeat(2, 1fr); }
+  .script-grid { grid-template-columns: 1fr; }
+  .fact-side { border-left: 0; border-top: 1px solid var(--line); position: static; }
 }
 @media (min-width: 861px) and (max-width: 1200px) { .steps { grid-template-columns: repeat(5, 1fr); } .grid2 { grid-template-columns: 1fr; } }

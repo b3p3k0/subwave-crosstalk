@@ -109,7 +109,7 @@ and can stop it; taking over from an agent comes later, if at all.
 |---|---|---|
 | U1 | Server skeleton: `crosstalk ui`, static files, CSS tokens, the shell in Subwave's style, Host and Origin checks, the password | Built 2026-12-28 |
 | U2 | **Today**: the next episode to air, its pipeline read from the folder, the air board, the runner, activity; Stop the show; a note for the producer. `air status` and the page share one status function | Tests on built episode folders cover every part state; `air status` output is unchanged for readable folders (one deliberate change: a live pid that doesn't hold the lock no longer counts as in progress); stop and note pass the request checks |
-| U3 | **Episodes**, read-only: the list (next to air on top, then later ones; aired ones after, newest first) and each episode's tabs (plan, facts, drafts, script, second opinion, audio, air, sources page) | Every tab reads the example episode |
+| U3 | **Episodes**, read-only: the list (next to air on top, then later ones; aired ones after, newest first) and each episode's tabs (plan, facts, drafts, script, second opinion, audio, air, sources page) | Every tab reads the example episode. Built 2026-12-30 |
 | U4 | **Outlets**: preferred and banned lists in one file, a Preferred only switch, and a check that marks facts citing a banned outlet (or, with Preferred only, no preferred one). `AGENTS.md` tells the producer to read the file first. **Seen in research**: outlets cited lately that are on neither list, each expandable to the facts it supplied (episode, fact, what it said, other sources for it, whether it aired), with Prefer and Ban (maintainer, 2026-12-29) | The check works from the CLI and the page |
 | U5 | **Pre-production actions**: new episode, a plain text editor for plans and scripts, write, record, upload, dry run, clean up, sources page, each as its CLI command with its output; the Human in the loop gate | Each action runs its CLI command; a test station shows the result; nothing is pressed |
 | U6 | **Setup**: the station checklist in README order, pairing, cast | A new user can go from an empty config to a passing check in the page |
@@ -159,6 +159,32 @@ a per-start tag, after a stale cached script left the Note button dead.
 - `crosstalk sources`, older behaviour kept for now (kit follow-ups, not U2): a fact a script cites that its plan
   doesn't list is published as "(not in the plan: check the script)"; recordings are not checked one by one
   before joining (the joined file is).
+
+### U3 in detail
+
+Built 2026-12-30. Read only: nothing on the page writes, and the reads never follow a link out of the folder.
+
+- **List** (`/episodes`, `GET /api/ui/episodes`): every date folder. Upcoming ones first (today and later,
+  soonest on top, the next to air marked), then aired ones, newest first; today's episode moves to Aired once
+  its latest run logged an end or every part played. Each row: air date, a title (the first line of
+  `PLAN.md` after the `crosstalk new` template), a status line, and the nine pipeline steps as squares.
+  At most 100 aired rows; older ones are counted.
+- **One episode** (`/episodes?ep=DATE&tab=…`, `GET /api/ui/episode?episode=DATE&tab=…`), one tab per read:
+  - Plan: `PLAN.md`, each `plans/partN.json` (minutes, panel, brief, sides, facts), the producer notes.
+  - Facts and sources: the facts in the plans, where each is planned and said; tags with no plan line; `FACTS.md`.
+  - Drafts: `writing/partN-sSEED.txt` by part, with the request's model and settings.
+  - Script: `script/partN.txt` by part, speakers and fact tags marked; a tag shows its line from the plan;
+    `EDIT-NOTES.md` below.
+  - Second opinion: the `.md` and `.txt` files in `review/`.
+  - Audio: each part's `report.json` summary and the sentences the ears flagged; Listen.
+  - Air: the part states, runner and STOP file, and the air log (read every 5 s on this tab).
+  - Sources page: the last `crosstalk sources` marker (stage, time, the output folder's name only), the facts
+    each script says, and `site/` files if the folder has them.
+- **Safety**: file names come from fixed patterns; each file is opened without following links, must be a
+  plain file inside the episode folder, and is cut off at 256 KB (at most 40 files a tab). Markdown is drawn
+  by a small reader that makes headings, tables, lists and inline marks, never HTML or links. The sources
+  marker's output path is never followed.
+- The page's JavaScript is checked in a browser (headless Chromium screenshots), not by automated tests.
 
 ## Later slices (not planned yet)
 
