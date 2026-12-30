@@ -976,7 +976,7 @@ def test_a_host_tag_that_sounds_secret_keeps_its_report(desk, tmp_path):
 def test_check_fails_when_the_writer_key_isnt_set(desk):
     touch_config(desk, 'model = "test"', 'model = "test"\napi_key_env = "CROSSTALK_TEST_KEY_UNSET"')
     job = desk.run({"action": "selfcheck"})
-    assert job["code"] == 1 and "CROSSTALK_TEST_KEY_UNSET" in job["output"]
+    assert job["code"] == 1 and "isn't set" in job["output"] and "CROSSTALK_TEST_KEY_UNSET" not in job["output"]
 
 
 def test_a_secret_that_matches_a_field_name_never_breaks_setup(desk, monkeypatch):
@@ -996,5 +996,59 @@ def test_a_check_report_without_its_voice_rows_doesnt_count(desk, tmp_path):
     rep = tmp_path / "ui-jobs" / "setup-check.json"
     body = json.loads(rep.read_text())
     body["rows"] = [r for r in body["rows"] if not r["name"].startswith("voice ")]
+    rep.write_text(json.dumps(body))
+    assert not desk.get("/api/ui/setup")[1]["checks"]["check"]["reported"]
+
+
+# ---- the review's findings (sixth confirm pass)
+
+def test_a_key_pasted_where_its_name_goes_is_never_echoed(desk, tmp_path):
+    touch_config(desk, 'model = "test"', 'model = "test"\napi_key_env = "sk-pasted-key-value-123"')
+    job = desk.run({"action": "selfcheck"})
+    assert job["code"] == 1 and "sk-pasted-key-value-123" not in job["output"]
+    assert "sk-pasted-key-value-123" not in (tmp_path / "ui-jobs" / "setup-check.json").read_text()
+
+
+@pytest.mark.parametrize("where", [".", "./"])
+def test_a_note_named_as_a_folder_dot_never_breaks_setup(desk, where):
+    touch_config(desk, 'soul_file = "cast/a.md"', f'soul_file = "{where}"')
+    assert desk.get("/api/ui/session")[0] == 200 and desk.get("/api/ui/setup")[0] == 200
+
+
+def test_check_fails_without_a_writer_model(desk):
+    touch_config(desk, 'model = "test"', 'model = ""')
+    job = desk.run({"action": "selfcheck"})
+    assert job["code"] == 1 and "writer.model" in job["output"]
+
+
+def test_check_fails_on_an_unknown_voice_backend(desk):
+    touch_config(desk, "[writer]", '[voice]\nbackend = "subawve"\n\n[writer]')
+    job = desk.run({"action": "selfcheck"})
+    assert job["code"] == 1 and "subawve" in job["output"]
+
+
+def test_a_note_that_is_a_folder_fails_the_check(desk, tmp_path):
+    (tmp_path / "cast" / "dir.md").mkdir()
+    touch_config(desk, 'soul_file = "cast/a.md"', 'soul_file = "cast/dir.md"')
+    job = desk.run({"action": "selfcheck"})
+    assert job["code"] == 1 and "not a file" in job["output"]
+
+
+def test_the_config_step_needs_latest_start_to_match(desk):
+    touch_config(desk, 'latest_start = ["12:05:00", "12:20:00"]', 'latest_start = ["12:05:00"]')
+    g = desk.get("/api/ui/setup")[1]
+    assert not next(r for r in g["config"] if r["key"] == "air.latest_start")["ok"] and not g["steps"][1]
+
+
+def test_a_url_login_with_an_apostrophe_is_found_in_broken_toml(bare):
+    b = bare("[station\napi = \"http://user:it's@127.0.0.1/api\"\n")
+    assert b.get("/api/ui/setup/file?file=config")[0] == 409
+
+
+def test_a_check_report_with_an_empty_host_record_doesnt_count(desk, tmp_path):
+    desk.run({"action": "selfcheck"})
+    rep = tmp_path / "ui-jobs" / "setup-check.json"
+    body = json.loads(rep.read_text())
+    body["hosts"]["ANCHOR"] = {}
     rep.write_text(json.dumps(body))
     assert not desk.get("/api/ui/setup")[1]["checks"]["check"]["reported"]

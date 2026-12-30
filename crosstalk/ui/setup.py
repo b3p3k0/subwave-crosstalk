@@ -113,6 +113,9 @@ def config_rows(cfg):
                 for k, v in ((k, _value(cfg, k)) for k in keys)]
         shown = " · ".join(", ".join(map(str, v)) if isinstance(v, list) else str(v) for v in vals if v not in (None, ""))
         out.append({"key": " · ".join(keys), "value": shown, "ok": all(v not in (None, "", []) for v in vals)})
+    times, latest = _value(cfg, "air.part_times"), _value(cfg, "air.latest_start")
+    out.append({"key": "air.latest_start", "value": ", ".join(map(str, latest)) if isinstance(latest, list) else "",
+                "ok": isinstance(latest, list) and isinstance(times, list) and len(latest) == len(times) > 0})
     cast = cfg.get("cast") or {}
     out.insert(2, {"key": "[cast.*]", "value": ", ".join(cast), "ok": bool(cast)})
     return out
@@ -248,7 +251,13 @@ def _well_formed(rep, which, cfg=None):
         if not isinstance(rep.get("hosts"), dict) or set(rep["hosts"]) != set(table(cfg, "cast")):
             return False               # one entry per configured host
         names = [r.get("name") for r in rep["rows"]]
-        need = ["ffmpeg"] + [f"{w} {t}" for t in table(cfg, "cast") for w in ("character note", "voice")]
+        if not all(isinstance(n, str) for n in names):
+            return False
+        if not all(isinstance(h.get("ok"), bool) for h in rep["hosts"].values()):
+            return False
+        if table(cfg, "show").get("house_rules_file") and "house rules" not in names:
+            return False
+        need = ["ffmpeg", "ears (optional)"] + [f"{w} {t}" for t in table(cfg, "cast") for w in ("character note", "voice")]
         if not set(need) <= set(names) or not any(n in ("station API", "station login") for n in names) \
                 or not any(n in ("writer model server", "writer") for n in names):
             return False
@@ -313,7 +322,7 @@ def inside(cfg, rel, also=()):
         target = os.path.normpath(str(config.path_of(cfg, rel)))
     except RuntimeError:
         return None                      # ~someone who doesn't exist
-    if Path(rel).parts[0].startswith("~") and not os.path.isabs(target):
+    if not Path(rel).parts or (Path(rel).parts[0].startswith("~") and not os.path.isabs(target)):
         return None                      # a home the writer can't expand either
     if os.path.commonpath([target, root]) != root or target == root:
         return None

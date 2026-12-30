@@ -60,7 +60,7 @@ BINDINGS = ("station.api", "station.allow_plain_http", "writer.url", "writer.api
 LOGIN_FILES = ("station.token_file", "station.air_token_file", "station.admin_env_file", "ui.password_file")
 # Folders the page reads and writes in: never moved from the page (a Stop could land in the wrong folder).
 PLACES = ("ui.episodes", "outlets.file")
-URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/@\n\"']*@")    # any userinfo, spaces and all
+URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/@\n\"]*@")    # any userinfo: spaces, quotes and all
 CONFIG_ERRORS = (SystemExit, OSError, ValueError, TypeError, AttributeError, RuntimeError)
 SETUP_ACTIONS = ("selfcheck", "say", "aircheck", "ids", "pair")
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
@@ -1364,7 +1364,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(409, f"can't read the setup: {self._plain(e)}")
         g["stationAdmin"] = None if self.st.setup_only else self._station_admin()
         g["stationName"] = (self.st.cfg.get("station") or {}).get("name") or ""
-        return self._send(200, _scrub_values(g, self.st.scrub_secrets))
+        known = self.st.secrets()          # read once for the whole answer
+
+        def scrub(text):
+            for secret in known:
+                text = text.replace(secret, "[redacted]")
+            return text
+        return self._send(200, _scrub_values(g, scrub))
 
     def _setup_target(self, which):
         """(folder, file inside it, label, check) for a file Setup edits: the config, a character note, the house

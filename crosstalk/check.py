@@ -40,11 +40,11 @@ def main(argv=None):
     rows.append(("ffmpeg", "ok" if shutil.which("ffmpeg") and shutil.which("ffprobe") else "FAIL: install ffmpeg"))
     for tag, host in cfg["cast"].items():
         f = host.get("soul_file")
-        ok = f and config.path_of(cfg, f).exists()
-        rows.append((f"character note {tag}", "ok" if ok else f"FAIL: soul_file {f!r} not found"))
+        ok = f and config.path_of(cfg, f).is_file()        # a folder isn't a note: the writer couldn't read it
+        rows.append((f"character note {tag}", "ok" if ok else f"FAIL: soul_file {f!r} is not a file"))
     rules = cfg["show"].get("house_rules_file")
     if rules:
-        rows.append(("house rules", "ok" if config.path_of(cfg, rules).exists() else f"FAIL: {rules} not found"))
+        rows.append(("house rules", "ok" if config.path_of(cfg, rules).is_file() else f"FAIL: {rules} is not a file"))
 
     station = None
     backend = (cfg.get("voice") or {}).get("backend", "subwave")
@@ -91,7 +91,11 @@ def main(argv=None):
         key = os.environ.get(w["api_key_env"]) if w.get("api_key_env") else None
         http.register_secret(key)
         if w.get("api_key_env") and not key:     # writing would refuse every draft: say so here
-            rows.append(("writer model server", f"FAIL: writer.api_key_env names {w['api_key_env']}, which isn't set"))
+            # never echo the name: someone may have pasted the key itself there
+            rows.append(("writer model server", "FAIL: writer.api_key_env names a variable that isn't set (it takes "
+                                                "the variable's name, not the key)"))
+        elif not w.get("model"):
+            rows.append(("writer model server", "FAIL: writer.model is not set"))
         else:
             rows.append(("writer model server", reach(base + "/v1/models",
                                                       headers={"Authorization": f"Bearer {key}"} if key else None)))

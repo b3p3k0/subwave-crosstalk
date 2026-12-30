@@ -47,6 +47,8 @@ class Voices:
         self.model = v.get("model", "")
         self.cast = cfg["cast"]
         self.station = station
+        if self.backend not in ("subwave", "remote", "openai"):
+            raise SystemExit(f"voice backend {self.backend!r}: use subwave, remote or openai")
         if self.backend == "subwave" and station is None:
             raise SystemExit("voice backend 'subwave' needs the station API and an admin login")
         if self.backend in ("remote", "openai") and not self.url:
