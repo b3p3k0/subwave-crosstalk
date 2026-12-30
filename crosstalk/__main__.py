@@ -9,7 +9,7 @@ USAGE = """usage: python3 -m crosstalk COMMAND ...
   pair prep|air                 trade a pairing code from the web admin for a token file
   write PLAN.json OUTDIR        draft one part with the writer model
   render SCRIPT.txt OUTDIR      record a script in the hosts' voices and master it
-  air COMMAND EPISODE_DIR       check | upload | run | stop | status | cleanup (see docs/REFERENCE.md)
+  air COMMAND EPISODE_DIR       check | approve | upload | run | stop | status | cleanup (see docs/REFERENCE.md)
   sources EPISODE_DIR OUTDIR    transcript, joined recording and the facts each part used
   outlets COMMAND               list | check EPISODE_DIR | prefer | ban | remove | only on|off | seen
   ui [--listen HOST:PORT]       serve the show's web page (127.0.0.1:8740; other addresses ask for a password)

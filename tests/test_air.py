@@ -3,9 +3,7 @@
 import datetime as dt
 import json
 import subprocess
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,101 +11,7 @@ import pytest
 
 from crosstalk import air, config
 
-TOKEN = "swt_test_secret_value"
-
-
-class Station:
-    def __init__(self):
-        self.ratio = 0
-        self.show = "s_xt"
-        self.override = None
-        self.jingles = {}          # filename -> seconds
-        self.presses = []          # filenames, in order
-        self.pending = []
-        self.marker = {}
-        self.echo_token_on_play = False
-        self.lock = threading.Lock()
-
-    def tick(self):
-        """Start the next pending jingle once the last one has ended (a track boundary every half second)."""
-        now = time.time() * 1000
-        with self.lock:
-            end = self.marker.get("startedAt", 0) + self.marker.get("durationSec", 0) * 1000
-            if self.pending and now >= end + 500:
-                fn = self.pending.pop(0)
-                self.marker = {"filename": fn, "startedAt": now, "durationSec": self.jingles[fn], "queuedSec": 0}
-
-
-def make_server(st):
-    class H(BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
-
-        def send(self, code, obj):
-            body = json.dumps(obj).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def authed(self):
-            if self.headers.get("Authorization") != f"Bearer {TOKEN}":
-                self.send(401, {"error": "unauthorized"})
-                return False
-            return True
-
-        def do_GET(self):
-            st.tick()
-            p = self.path
-            if p == "/api/schedule":
-                return self.send(200, {"override": st.override})
-            if p == "/api/now-playing":
-                return self.send(200, {"context": {"activeShow": {"id": st.show}}})
-            if not self.authed():
-                return
-            if p == "/api/settings":
-                return self.send(200, {"values": {"jingleRatio": st.ratio, "shows": [{"id": "s_xt"}],
-                                                  "personas": [{"id": "p_anchor", "tts": {"engine": "kokoro"}}]}})
-            if p == "/api/jingles":
-                return self.send(200, {"jingles": [{"filename": f} for f in st.jingles]})
-            if p == "/api/dj/seam":
-                return self.send(200, {"asOf": time.time() * 1000, "markers": {"jingle": st.marker}})
-            self.send(404, {"error": "no route"})
-
-        def do_POST(self):
-            st.tick()
-            if not self.authed():
-                return
-            n = int(self.headers.get("Content-Length") or 0)
-            self.rfile.read(n)
-            if self.path == "/api/jingles/upload":
-                fn = f"jingle_{len(st.jingles):04d}.wav"
-                st.jingles[fn] = 1.0
-                return self.send(200, {"filename": fn})
-            if self.path.endswith("/play"):
-                fn = self.path.split("/")[-2]
-                if st.echo_token_on_play:
-                    return self.send(500, {"error": f"boom Authorization: Bearer {TOKEN}"})
-                if fn in st.pending:
-                    return self.send(409, {"error": "already queued", "reason": "already-queued"})
-                st.presses.append(fn)
-                st.pending.append(fn)
-                return self.send(200, {"ok": True})
-            self.send(404, {"error": "no route"})
-
-        def do_DELETE(self):
-            if not self.authed():
-                return
-            fn = self.path.split("/")[-1]
-            if fn not in st.jingles:
-                return self.send(400, {"error": f"unknown jingle: {fn}"})
-            st.jingles.pop(fn)
-            self.send(200, {"ok": True})
-
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv
+from station import TOKEN, Station, make_server
 
 
 @pytest.fixture

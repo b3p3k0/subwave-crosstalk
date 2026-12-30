@@ -3,6 +3,7 @@
 
   python3 -m crosstalk air check
   python3 -m crosstalk air ids                                      (lists show and persona ids)
+  python3 -m crosstalk air approve EPISODE_DIR                      (a person, in a terminal: Human in the loop)
   python3 -m crosstalk air upload EPISODE_DIR [--date YYYY-MM-DD]   (prep token)
   python3 -m crosstalk air run EPISODE_DIR [--dry-run]              (air token; start it from cron before the show)
   python3 -m crosstalk air stop EPISODE_DIR
@@ -10,7 +11,8 @@
   python3 -m crosstalk air cleanup EPISODE_DIR                      (prep token)
 
 `upload` sends the parts (EPISODE_DIR/air/partN.flac or .mp3, or audio/partN/upload.flac or .mp3) to the station as jingles and
-records them, with the air date, in EPISODE_DIR/air/jingles.json. `run` is one process for the whole show: at
+records them, with the air date, in EPISODE_DIR/air/jingles.json. With [air] human_in_the_loop = true it sends only
+recordings a person approved (`approve`, or Approve on the web page), checksum for checksum. `run` is one process for the whole show: at
 each part's time it checks that it is still safe to play, asks the station to play the part at the next track
 boundary, and watches until the part has played. Any doubt stops the run, and nothing more is played.
 
@@ -89,11 +91,12 @@ def air_dir(ep):
     return d
 
 
-def log(d, step, **kw):
+def log(d, step, quiet=False, **kw):
     rec = {"t": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "step": step,
            **{k: redact(v) if isinstance(v, str) else v for k, v in kw.items()}}
     line = json.dumps(rec)
-    print(line, flush=True)
+    if not quiet:
+        print(line, flush=True)
     with open(d / "air.log", "a") as f:
         f.write(line + "\n")
 
@@ -182,6 +185,73 @@ def manifest(d):
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", m.get("air_date") or ""):
         raise SystemExit(f"{f}: no air date")
     return m
+
+
+# ---- human in the loop ----------------------------------------------------
+
+def gate_on(cfg):
+    """[air] human_in_the_loop: when true, `upload` sends only recordings a person has approved."""
+    v = (cfg.get("air") or {}).get("human_in_the_loop", False)
+    if not isinstance(v, bool):
+        raise SystemExit("[air] human_in_the_loop is true or false")
+    return v
+
+
+def recordings(ep):
+    """What `upload` would send, one row per part, each with its checksum."""
+    ep = Path(ep).resolve()
+    return [{"part": n, "source": p.relative_to(ep).as_posix(), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+            for n, p in enumerate(parts_of(ep), 1)]
+
+
+def approval(d):
+    """air/approved.json: when, by what, and the recordings approved. None when there is none."""
+    f = d / "approved.json"
+    if not f.exists() and not f.is_symlink():
+        return None
+    try:
+        a = json.loads(read_plain(f))
+    except ValueError:
+        raise SystemExit(f"{f}: not readable JSON")
+    if not isinstance(a, dict) or not isinstance(a.get("parts"), list):
+        raise SystemExit(f"{f}: not an approval record")
+    return a
+
+
+def approval_problem(ep, rows=None):
+    """None when the recordings upload would send are the ones a person approved; else what is wrong."""
+    rows = recordings(ep) if rows is None else rows
+    if not rows:
+        return "there are no recordings to approve yet"
+    a = approval(Path(ep).resolve() / "air")
+    if not a:
+        return "nobody has approved the recordings yet"
+    if a["parts"] != rows:
+        had = {r.get("part"): r for r in a["parts"] if isinstance(r, dict)}
+        changed = [r["part"] for r in rows if had.get(r["part"]) != r]
+        gone = sorted(set(had) - {r["part"] for r in rows}, key=str)
+        what = []
+        if changed:
+            what.append(f"part(s) {', '.join(map(str, changed))} changed or are new")
+        if gone:
+            what.append(f"part(s) {', '.join(map(str, gone))} are gone")
+        return "the recordings changed since they were approved (" + "; ".join(what or ["their order"]) + ")"
+    return None
+
+
+def approve(ep, rows, by):
+    """Record a person's approval of exactly ROWS, which must still be what upload would send."""
+    if not rows:
+        raise SystemExit("there are no recordings to approve yet: record the parts first")
+    if rows != recordings(ep):
+        raise SystemExit("the recordings changed while you were looking: look again before approving")
+    d = air_dir(ep)
+    if (d / "approved.json").is_symlink():
+        raise SystemExit(f"{d / 'approved.json'} is a link: not writing through it")
+    at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    write_json(d / "approved.json", {"at": at, "by": by, "parts": rows})
+    log(d, "approved", quiet=by != "a terminal", parts=len(rows), by=by)
+    return at
 
 
 class EpisodeLock:
@@ -277,6 +347,11 @@ def cmd_upload(cfg, a):
             raise SystemExit(f"{p} is over the station's 25 MB upload cap")
     if (d / "pressed.json").exists():
         raise SystemExit(f"this episode has already been played ({d / 'pressed.json'}): make a new episode folder")
+    if gate_on(cfg):
+        problem = approval_problem(a.episode)
+        if problem:
+            raise SystemExit(f"not uploading: Human in the loop is on, and {problem}. A person approves them first: "
+                             "Approve on the web page's Air tab, or `air approve EPISODE_DIR` in a terminal")
     lock = EpisodeLock(d, "upload")
     station = Subwave(cfg)
     problems = check(cfg, station)
@@ -333,6 +408,34 @@ def cmd_cleanup(cfg, a):
     d = air_dir(a.episode)
     lock = EpisodeLock(d, "cleanup")
     _remove(cfg, d, Subwave(cfg))
+    return 0
+
+
+def cmd_approve(cfg, a):
+    """A person approves the recordings for upload, in a terminal (the web page has its own button)."""
+    rows = recordings(a.episode)
+    if not rows:
+        raise SystemExit("there are no recordings to approve yet: record the parts first")
+    if not sys.stdin.isatty():
+        raise SystemExit("approve asks a person: run it in a terminal, or use Approve on the web page's Air tab")
+    ep = Path(a.episode).resolve()
+    for r in rows:
+        flags = ""
+        rep = ep / "audio" / f"part{r['part']}" / "report.json"
+        if rep.exists() and not rep.is_symlink():
+            try:
+                n = (json.loads(read_plain(rep)).get("summary") or {}).get("flags")
+                flags = f", {n} sentence(s) flagged by the ears" if isinstance(n, int) else ""
+            except (SystemExit, ValueError, AttributeError):
+                flags = ", report.json unreadable"
+        print(f"part {r['part']}: {r['source']}, {seconds_of(ep / r['source']):.0f} s{flags}")
+    if not gate_on(cfg):
+        print("note: Human in the loop is off ([air] human_in_the_loop), so upload doesn't ask for this")
+    if input(f"Type yes to approve these {len(rows)} recording(s) for air: ").strip().lower() != "yes":
+        print("not approved")
+        return 1
+    approve(a.episode, rows, "a terminal")
+    print("approved: upload will send exactly these recordings; a recording changed after this needs approving again")
     return 0
 
 
@@ -572,6 +675,10 @@ def cmd_dry_run(cfg, a):
             issues.append("parts already pressed: a run would refuse")
     if (d / "STOP").exists():
         issues.append("a STOP file is present")
+    if gate_on(cfg) and not m:
+        problem = approval_problem(a.episode)
+        if problem:
+            notes.append(f"Human in the loop is on, and {problem}: upload will refuse until a person approves")
     try:
         if (public(cfg, "/schedule") or {}).get("override"):
             notes.append("a schedule override is on now (fine if it ends before the show)")
@@ -713,7 +820,7 @@ def cmd_run(cfg, a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="crosstalk air")
-    ap.add_argument("command", choices=["check", "ids", "upload", "run", "stop", "status", "cleanup"])
+    ap.add_argument("command", choices=["check", "ids", "approve", "upload", "run", "stop", "status", "cleanup"])
     ap.add_argument("episode", nargs="?")
     ap.add_argument("--dry-run", action="store_true", help="run only: every check once, now; no press, no waiting")
     ap.add_argument("--today", action="store_true",
@@ -732,7 +839,7 @@ def main(argv=None):
         if a.command not in ("run", "status", "stop"):
             ap.error("--today is for run, status and stop")
         resolve_today(cfg, a)
-    fn = {"check": cmd_check, "ids": cmd_ids, "upload": cmd_upload, "run": cmd_run, "stop": cmd_stop,
+    fn = {"check": cmd_check, "ids": cmd_ids, "approve": cmd_approve, "upload": cmd_upload, "run": cmd_run, "stop": cmd_stop,
           "status": cmd_status, "cleanup": cmd_cleanup}[a.command]
     return fn(cfg, a)
 

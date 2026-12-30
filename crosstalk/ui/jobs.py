@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The page's actions: each one runs a `python3 -m crosstalk ...` command as a child process, the same command a
+producer would type, so there is one path to air and it is the one we test.
+
+One action at a time for the whole page (writing and recording share the machine; a station has one desk). Each
+action leaves two files in `ui-jobs/` beside the config: NAME.log (everything the command printed) and NAME.json
+(the command, start, end, exit code). The history outlives a restart of the page, and a command still running
+when the page restarts is picked up again.
+"""
+import datetime as dt
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent.parent.parent     # the folder that holds the crosstalk package
+KILL_AFTER = 20            # seconds from Ctrl-C to a kill, when the command hasn't stopped
+TAIL = 64 * 1024           # bytes of output the page gets per read
+MAX_HISTORY = 50
+NAME = re.compile(r"\d{8}-\d{6}-\d{3}-[a-z]+")
+
+
+class Busy(Exception):
+    pass
+
+
+def _start_ticks(pid):
+    """The process's start time in clock ticks (Linux), so a reused pid is never taken for our child."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return int(stat.rsplit(")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _alive(rec):
+    pid = rec.get("pid")
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    ticks = _start_ticks(pid)
+    if ticks is None:
+        return False
+    return rec.get("ticks") in (None, ticks)
+
+
+class Jobs:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.root = Path(cfg["_root"])
+        self.dir = self.root / "ui-jobs"
+        self.lock = threading.Lock()
+        self.current = None        # the record of the action running now
+        self.proc = None
+        self._adopt()
+
+    # -- files
+
+    def _write(self, rec):
+        self.dir.mkdir(exist_ok=True)
+        tmp = self.dir / f".{rec['name']}.json.tmp"
+        tmp.write_text(json.dumps(rec) + "\n")
+        os.replace(tmp, self.dir / f"{rec['name']}.json")
+
+    def _read(self, name):
+        if not NAME.fullmatch(name or ""):
+            return None
+        p = self.dir / f"{name}.json"
+        if p.is_symlink() or not p.is_file():
+            return None
+        try:
+            rec = json.loads(p.read_text())
+        except (OSError, ValueError, UnicodeDecodeError):
+            return None
+        return rec if isinstance(rec, dict) and rec.get("name") == name else None
+
+    def _adopt(self):
+        """After a restart: a command still running is the current action again; one that ended while the page
+        was away is recorded as ended, exit unknown."""
+        if self.dir.is_symlink() or not self.dir.is_dir():
+            return
+        for p in sorted(self.dir.glob("*.json")):
+            rec = self._read(p.stem)
+            if not rec or rec.get("ended"):
+                continue
+            if _alive(rec) and self.current is None:
+                self.current = rec
+                threading.Thread(target=self._watch_orphan, args=(rec,), daemon=True).start()
+            else:
+                rec.update(ended=time.time(), code=None, note="ended while the page was away; exit unknown")
+                self._write(rec)
+
+    # -- running
+
+    def start(self, action, label, args, episode="", config=True):
+        """Run `python3 -m crosstalk ARGS [--config PATH]` in the config's folder. Raises Busy when an action
+        is already running."""
+        with self.lock:
+            if self.current and not self.current.get("ended"):
+                raise Busy(f"{self.current['label']} is still running: wait for it, or cancel it")
+            now = dt.datetime.now()
+            name = f"{now:%Y%m%d-%H%M%S}-{now.microsecond // 1000:03d}-{action}"
+            argv = self._argv(args, config)
+            self.dir.mkdir(exist_ok=True)
+            env = dict(os.environ, PYTHONUNBUFFERED="1",
+                       PYTHONPATH=os.pathsep.join(x for x in (str(KIT), os.environ.get("PYTHONPATH")) if x))
+            log = open(self.dir / f"{name}.log", "wb")
+            try:
+                proc = subprocess.Popen(argv, cwd=self.root, stdin=subprocess.DEVNULL, stdout=log,
+                                        stderr=subprocess.STDOUT, env=env, start_new_session=True)
+            finally:
+                log.close()
+            rec = {"name": name, "action": action, "label": label, "episode": episode,
+                   "command": self.shown(argv), "started": time.time(), "ended": None, "code": None,
+                   "pid": proc.pid, "ticks": _start_ticks(proc.pid), "cancelled": False}
+            self._write(rec)
+            self.current, self.proc = rec, proc
+        threading.Thread(target=self._wait, args=(rec, proc), daemon=True).start()
+        return dict(rec)
+
+    def _argv(self, args, config):
+        argv = [sys.executable, "-m", "crosstalk", *[str(a) for a in args]]
+        return argv + ["--config", str(self.cfg["_path"])] if config else argv
+
+    def _finish(self, rec, code):
+        with self.lock:
+            rec.update(ended=time.time(), code=code)
+            self._write(rec)
+
+    def _wait(self, rec, proc):
+        self._finish(rec, proc.wait())
+
+    def _watch_orphan(self, rec):
+        while _alive(rec):
+            time.sleep(2)
+        rec["note"] = "ended while the page was away; exit unknown"
+        self._finish(rec, None)
+
+    def cancel(self, name):
+        """Ctrl-C to the command's process group, so its own clean-up runs (an upload takes back what it sent);
+        a kill KILL_AFTER seconds later if it hasn't ended."""
+        with self.lock:
+            rec = self.current
+            if not rec or rec["name"] != name or rec.get("ended"):
+                return False
+            if not _alive(rec):
+                return False
+            rec["cancelled"] = True
+            self._write(rec)
+            pgid = rec["pid"]
+        try:
+            os.killpg(pgid, signal.SIGINT)
+        except OSError:
+            return False
+
+        def later():
+            deadline = time.time() + KILL_AFTER
+            while time.time() < deadline:
+                if rec.get("ended") or not _alive(rec):
+                    return
+                time.sleep(0.5)
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except OSError:
+                pass
+        threading.Thread(target=later, daemon=True).start()
+        return True
+
+    # -- reading
+
+    def shown(self, argv):
+        """The command as the page shows it: paths under the config's folder relative to it."""
+        root = str(self.root) + os.sep
+        out = []
+        for a in argv:
+            a = str(a)
+            if a == sys.executable:
+                a = "python3"
+            out.append(a[len(root):] if a.startswith(root) else a)
+        return " ".join(out)
+
+    def output(self, name, tail=TAIL):
+        """The end of an action's log: (text, cut), where cut says the start was left off."""
+        p = self.dir / f"{name}.log"
+        if not NAME.fullmatch(name or "") or p.is_symlink() or not p.is_file():
+            return "", False
+        with open(p, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - tail))
+            data = f.read(tail)
+        text = data.decode("utf-8", "replace")
+        if size > tail:
+            text = text.split("\n", 1)[-1]
+        return text.replace(str(self.root) + os.sep, ""), size > tail
+
+    def record(self, name):
+        with self.lock:
+            if self.current and self.current["name"] == name:
+                return dict(self.current)
+        return self._read(name)
+
+    def running(self):
+        with self.lock:
+            return dict(self.current) if self.current and not self.current.get("ended") else None
+
+    def history(self, episode=None, limit=MAX_HISTORY):
+        if self.dir.is_symlink() or not self.dir.is_dir():
+            return []
+        names = sorted((p.stem for p in self.dir.glob("*.json") if NAME.fullmatch(p.stem)), reverse=True)
+        out = []
+        for n in names:
+            rec = self.record(n)
+            if rec and (episode is None or rec.get("episode") == episode):
+                out.append(rec)
+                if len(out) >= limit:
+                    break
+        return out

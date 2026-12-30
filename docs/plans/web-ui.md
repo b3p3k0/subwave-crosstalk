@@ -213,6 +213,46 @@ Built 2026-12-30.
   fact's sources, marked preferred or banned, and any marks.
 - `AGENTS.md`: read the outlets before research; run `outlets check` before writing.
 
+### U5 in detail
+
+Planned 2026-12-30.
+
+- **Actions run the CLI.** The page starts `python3 -m crosstalk …` as a child process (the same interpreter and
+  config, in the config's folder, in its own process group), one action at a time for the whole page: writing and
+  recording share the machine's GPU, and a station has one desk. Output goes to `ui-jobs/` beside the config, one
+  log and one record (command, start, end, exit code) per action, so the history outlives a restart of the page.
+  A strip above the tabs shows what runs, for how long, its output as it comes, and Cancel. Cancel sends Ctrl-C,
+  so the command's own clean-up runs (an upload takes back what it sent), and kills it 20 s later if it hasn't stopped.
+
+  | Action | Command | Where | Asks first |
+  |---|---|---|---|
+  | New episode | `new DATE --root EPISODES [--from-example]` | Episodes list | no |
+  | Write part N | `write EP/plans/partN.json EP/writing [--seed S] [--temperature T]` | Plan tab, each part | no |
+  | Record part N | `render EP/script/partN.txt EP/audio/partN` | Script and Audio tabs, each part | no |
+  | Make the sources page | `sources EP EP/site [--title T] [--no-audio]` | Sources page tab | no |
+  | Check the station | `air check` | Air tab | no |
+  | Upload | `air upload EP` | Air tab | yes: what it sends, and that nothing plays until a run presses it |
+  | Dry run | `air run --dry-run EP` | Air tab | no |
+  | Clean up | `air cleanup EP` | Air tab | yes: "A part already queued still plays." |
+
+  Nothing on the page presses a part or starts a run: arming stays with the producer's timer.
+- **The editor.** A plain text box for `PLAN.md`, `FACTS.md`, `EDIT-NOTES.md`, `plans/partN.json` and
+  `script/partN.txt`. New part (a plan from a template). Start the script from this draft (opens the editor with the
+  draft in it; nothing is saved until Save). A save checks that the file hasn't changed since it was opened (the
+  producer may be writing it too) and says so instead of overwriting. A plan must be JSON with `part`, `minutes` and
+  `brief`. Writes are atomic, never through a link, at most 256 KB.
+- **Human in the loop**, off by default (`[air] human_in_the_loop = true`). `air upload` refuses until a person has
+  approved the episode's recordings. Approve, on the Air tab, lists each part (length, flagged sentences) and writes
+  `air/approved.json` with each recording's checksum; a recording changed after approval needs approving again. From
+  a terminal: `air approve EP` asks you to type `yes` and refuses without a terminal. `AGENTS.md` tells the producer
+  never to approve. It is a step in the workflow, not a lock: anything that can edit the config or the folder can
+  get past it.
+- **Test station** (`tests/station.py`): a fake Subwave (settings, jingles, upload, delete, seam, schedule, now
+  playing, a voice preview that returns a tone) and a fake writer. The tests run every action against it; the demo
+  points at it, so nothing in U5 touches a real station. `python3 tests/station.py` runs it by hand.
+- Not in U5: actions on Today (they come once the Air tab's are settled), a run button, the fact check (the
+  second opinion is the producer's job; the page shows it).
+
 ## Later slices (not planned yet)
 
 Episodes list · listen and flag (each sentence's audio, what the transcriber heard, a retake mark) ·

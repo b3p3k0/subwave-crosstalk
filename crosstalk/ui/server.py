@@ -25,12 +25,14 @@ import urllib.parse
 from pathlib import Path
 
 from .. import air, config, episodes, outlets, http as kit_http
+from . import editor, jobs as ui_jobs
 
 STATIC = Path(__file__).resolve().parent / "static"
 DEFAULT_LISTEN = "127.0.0.1:8740"
 COOKIE = "crosstalk_session"
 SESSION_SECONDS = 12 * 3600
 MAX_BODY = 16384
+MAX_EDIT_BODY = editor.MAX_EDIT * 7 + 4096     # a save: the text, JSON-escaped at worst
 MAX_NOTE = 2000
 MAX_AUDIO = 64 * 1024 * 1024
 MAX_SCRIPT = 200_000
@@ -230,6 +232,7 @@ class State:
         # script it kept from an earlier run.
         self.asset_tag = secrets.token_hex(6)      # opaque: says nothing about the code it serves
         self.plain_lan = not self.loopback   # no TLS here: off this machine, everything travels in the clear
+        self.jobs = ui_jobs.Jobs(cfg)
 
     def new_session(self):
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
@@ -333,11 +336,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return {"csrf": self.st.local_csrf}
         return self.st.session(self._cookie())
 
-    def _body(self):
+    def _body(self, limit=MAX_BODY):
         if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length") or []) > 1:
             raise ValueError("only one plain Content-Length is accepted")
         raw_len = (self.headers.get("Content-Length") or "0").strip()
-        if not raw_len.isdigit() or int(raw_len) > MAX_BODY:
+        if not raw_len.isdigit() or int(raw_len) > limit:
             raise ValueError("bad length")
         n = int(raw_len)
         raw = self.rfile.read(n) if n else b""
@@ -413,6 +416,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._episode_tab()
         if path == "/api/ui/outlets":
             return self._outlets()
+        if path == "/api/ui/jobs":
+            return self._jobs()
+        if path == "/api/ui/job":
+            return self._job()
+        if path == "/api/ui/file":
+            return self._file()
+        if path == "/api/ui/approval":
+            return self._approval()
         return self._error(404, "not found")
 
     def do_POST(self):
@@ -422,7 +433,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(403, "this request did not come from this page")
         path = self._path()
         try:
-            body = self._body()
+            body = self._body(MAX_EDIT_BODY if path == "/api/ui/file" else MAX_BODY)
         except (ValueError, UnicodeDecodeError, OSError):
             return self._error(400, "could not read the request")
         if path == "/api/ui/signin":
@@ -442,6 +453,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._note(body)
         if path == "/api/ui/outlets":
             return self._outlets_change(body)
+        if path == "/api/ui/action":
+            return self._action(body)
+        if path == "/api/ui/cancel":
+            return self._cancel(body)
+        if path == "/api/ui/file":
+            return self._save(body)
+        if path == "/api/ui/approve":
+            return self._approve(body)
         return self._error(404, "not found")
 
     def _signin(self, body):
@@ -879,6 +898,215 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError as e:
             return self._error(409, f"couldn't write NOTES.md: {self._plain(e)}")
         return self._send(200, {"ok": True, "message": "Note left for the producer in NOTES.md."})
+
+    # -- actions: each runs its CLI command (ui/jobs.py)
+
+    def _query(self, key):
+        return (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get(key) or [""])[0]
+
+    def _job_out(self, rec, output=False):
+        out = plain_values(rec, ("name", "action", "label", "episode", "started", "ended", "code", "cancelled", "note"))
+        out["command"] = self._scrub(str(rec.get("command") or ""))
+        out["running"] = not rec.get("ended")
+        if output:
+            text, cut = self.st.jobs.output(rec["name"])
+            out["output"], out["cut"] = self._scrub(text), cut
+        return out
+
+    def _jobs(self):
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        ep = self._query("episode") or None
+        run = self.st.jobs.running()
+        return self._send(200, {"running": self._job_out(run, output=True) if run else None,
+                                "history": [self._job_out(r) for r in self.st.jobs.history(ep, 20)]})
+
+    def _job(self):
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        rec = self.st.jobs.record(self._query("name"))
+        if not rec:
+            return self._error(404, "no such action")
+        return self._send(200, self._job_out(rec, output=True))
+
+    @staticmethod
+    def _part_no(body):
+        n = body.get("part")
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= editor.MAX_PART:
+            raise ValueError(f"which part? 1 to {editor.MAX_PART}")
+        return n
+
+    @staticmethod
+    def _plain_file(f, what):
+        if f.is_symlink() or not f.is_file():
+            raise ValueError(f"no {what} yet")
+        return f
+
+    def _command(self, body):
+        """(action, label, args, episode name, pass --config) for a request, checked."""
+        action = body.get("action")
+        if action == "new":
+            day = body.get("date")
+            if not isinstance(day, str) or not episodes.DATE.fullmatch(day):
+                raise ValueError("the air date is YYYY-MM-DD")
+            try:
+                dt.date.fromisoformat(day)
+            except ValueError:
+                raise ValueError(f"{day} is not a date")
+            if os.path.lexists(self.st.episodes / day):
+                raise ValueError(f"episode {day} already exists")
+            args = ["new", day, "--root", self.st.episodes]
+            if body.get("fromExample") is True:
+                args.append("--from-example")
+            return action, f"New episode {day}", args, day, False
+        ep = self._episode(body)
+        if not ep:
+            raise LookupError("no such episode")
+        if action == "write":
+            n = self._part_no(body)
+            plan = self._plain_file(ep / "plans" / f"part{n}.json", f"plan for part {n} (plans/part{n}.json)")
+            args = ["write", plan, ep / "writing"]
+            seed, temp = body.get("seed"), body.get("temperature")
+            if seed is not None:
+                if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 31:
+                    raise ValueError("a seed is a whole number from 0")
+                args += ["--seed", seed]
+            if temp is not None:
+                if isinstance(temp, bool) or not isinstance(temp, (int, float)) or not 0 <= temp <= 2:
+                    raise ValueError("temperature is a number from 0 to 2")
+                args += ["--temperature", temp]
+            return action, f"Write part {n}", args, ep.name, True
+        if action == "record":
+            n = self._part_no(body)
+            script = self._plain_file(ep / "script" / f"part{n}.txt", f"script for part {n} (script/part{n}.txt)")
+            return action, f"Record part {n}", ["render", script, ep / "audio" / f"part{n}"], ep.name, True
+        if action == "sources":
+            args = ["sources", ep, ep / "site"]
+            title = body.get("title")
+            if title:
+                if not isinstance(title, str) or len(title) > 200 or not title.isprintable():
+                    raise ValueError("a title is one line, at most 200 characters")
+                args += ["--title", title]
+            if body.get("noAudio") is True:
+                args.append("--no-audio")
+            return action, "Make the sources page", args, ep.name, True
+        simple = {"check": ("Check the station", ["air", "check"]),
+                  "upload": ("Upload", ["air", "upload", ep]),
+                  "dryrun": ("Dry run", ["air", "run", ep, "--dry-run"]),
+                  "cleanup": ("Clean up", ["air", "cleanup", ep])}
+        if action in simple:
+            label, args = simple[action]
+            return action, label, args, ep.name, True
+        raise ValueError("no such action")
+
+    def _action(self, body):
+        try:
+            action, label, args, ep, with_config = self._command(body)
+        except LookupError as e:
+            return self._error(404, str(e))
+        except ValueError as e:
+            return self._error(400, self._plain(e))
+        try:
+            rec = self.st.jobs.start(action, label, args, ep, with_config)
+        except ui_jobs.Busy as e:
+            return self._error(409, str(e))
+        except OSError as e:
+            return self._error(409, f"couldn't start it: {self._plain(e)}")
+        return self._send(200, {"ok": True, "job": self._job_out(rec, output=True)})
+
+    def _cancel(self, body):
+        name = body.get("name")
+        if not isinstance(name, str) or not self.st.jobs.cancel(name):
+            return self._error(409, "that action isn't running")
+        return self._send(200, {"ok": True, "message": "Cancelling: the command gets a Ctrl-C and tidies up."})
+
+    # -- the editor (ui/editor.py)
+
+    def _file(self):
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        ep = episodes.by_name(self.st.episodes, self._query("episode"))
+        if not ep:
+            return self._error(404, "no such episode")
+        rel = self._query("file")
+        try:
+            text, version = editor.read(ep, rel)
+        except ValueError as e:
+            return self._error(409, self._plain(e))
+        if text is None and rel.startswith("plans/"):
+            n = editor.check_name(rel)
+            text = editor.plan_template(n, self.st.cfg.get("show", {}).get("default_panel") or [])
+        return self._send(200, {"episode": ep.name, "file": rel, "text": text or "", "version": version,
+                                "exists": version is not None, "maxBytes": editor.MAX_EDIT})
+
+    def _save(self, body):
+        ep = self._episode(body)
+        if not ep:
+            return self._error(404, "no such episode")
+        version = body.get("version")
+        if version is not None and not isinstance(version, str):
+            return self._error(400, "bad version")
+        try:
+            new = editor.save(ep, body.get("file"), body.get("text"), version)
+        except editor.Conflict as e:
+            return self._error(409, str(e))
+        except ValueError as e:
+            return self._error(400, self._plain(e))
+        except OSError as e:
+            return self._error(409, f"couldn't save: {self._plain(e)}")
+        return self._send(200, {"ok": True, "version": new, "message": f"Saved {body.get('file')}."})
+
+    # -- Human in the loop
+
+    def _approval_rows(self, ep):
+        rows = air.recordings(ep)
+        shown = []
+        for r in rows:
+            row = dict(r)
+            try:
+                row["seconds"] = round(air.seconds_of(Path(ep).resolve() / r["source"]), 1)
+            except SystemExit:
+                row["seconds"] = None
+            rep = episodes.read_text(ep, f"audio/part{r['part']}/report.json")
+            row["flags"] = None
+            if rep and not rep[1]:
+                try:
+                    n = (json.loads(rep[0]).get("summary") or {}).get("flags")
+                    row["flags"] = n if isinstance(n, int) and not isinstance(n, bool) else None
+                except (ValueError, AttributeError):
+                    pass
+            shown.append(row)
+        return rows, shown
+
+    def _approval(self):
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        ep = episodes.by_name(self.st.episodes, self._query("episode"))
+        if not ep:
+            return self._error(404, "no such episode")
+        try:
+            gate = air.gate_on(self.st.cfg)
+            rows, shown = self._approval_rows(ep)
+            a = air.approval(Path(ep).resolve() / "air")
+            problem = air.approval_problem(ep, rows)
+        except (SystemExit, OSError) as e:
+            return self._send(200, {"gate": None, "error": self._plain(e)})
+        return self._send(200, {"gate": gate, "parts": shown, "problem": problem,
+                                "approved": plain_values(a, ("at", "by")) if a else None})
+
+    def _approve(self, body):
+        ep = self._episode(body)
+        if not ep:
+            return self._error(404, "no such episode")
+        seen = body.get("parts")
+        if not isinstance(seen, list) or not all(isinstance(r, dict) for r in seen):
+            return self._error(400, "approve what? the page sends the parts it showed")
+        seen = [{"part": r.get("part"), "source": r.get("source"), "sha256": r.get("sha256")} for r in seen]
+        try:
+            at = air.approve(ep, seen, "the web page")
+        except (SystemExit, OSError) as e:
+            return self._error(409, self._plain(e))
+        return self._send(200, {"ok": True, "message": f"Approved {len(seen)} recording(s) for upload."})
 
     def _page(self, name):
         html = (STATIC / name).read_bytes().replace(b"?v=dev", f"?v={self.st.asset_tag}".encode())

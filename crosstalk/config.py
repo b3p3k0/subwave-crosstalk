@@ -21,6 +21,7 @@ def load(path=None):
         raise ConfigError(f"no config at {p}: copy crosstalk.example.toml to crosstalk.toml and edit it")
     cfg = tomllib.loads(p.read_text())
     cfg["_root"] = p.parent
+    cfg["_path"] = p
     cast = cfg.get("cast") or {}
     if not cast:
         raise ConfigError("config has no [cast.*] hosts")
