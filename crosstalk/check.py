@@ -172,7 +172,7 @@ def _redacted(v):
     if isinstance(v, str):
         return http.redact(v)
     if isinstance(v, dict):
-        return {k: "***" if isinstance(k, str) and SECRET_KEYS.search(k) and not isinstance(x, (dict, list, bool))
+        return {k: "***" if isinstance(k, str) and SECRET_KEYS.search(k) and not isinstance(x, bool)
                 else _redacted(x) for k, x in v.items()}
     if isinstance(v, list):
         return [_redacted(x) for x in v]

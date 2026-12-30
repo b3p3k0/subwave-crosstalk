@@ -118,6 +118,16 @@ def config_rows(cfg):
     return out
 
 
+TOKEN_TEXT = re.compile(r"[\x21-\x7e]+")     # what a login can carry (config._clean)
+
+
+def pair_key(cfg):
+    """Names the station a pairing code is for: the Pair dialog carries it, and a dialog opened before the station
+    address changed is refused."""
+    import hashlib
+    return hashlib.sha256(str(table(cfg, "station").get("api", "")).encode()).hexdigest()
+
+
 def pair_problem(cfg, path, episodes):
     """Why the page won't pair into PATH (None when it will): only a .token file, never inside the episodes folder."""
     dest = os.path.realpath(path)
@@ -135,6 +145,8 @@ def login(cfg, kind, episodes=None):
     row = {"kind": kind, "key": f"station.{key}", "file": st.get(key) if isinstance(st.get(key), str) else None,
            "ok": False, "canPair": False, "state": ""}
     if os.environ.get(env):
+        if not TOKEN_TEXT.fullmatch(os.environ[env]):
+            return dict(row, state=f"{env} has spaces or other characters a login can't carry")
         return dict(row, ok=True, state=f"from {env} (environment)")
     if not row["file"]:
         fallback = None
@@ -151,6 +163,8 @@ def login(cfg, kind, episodes=None):
         return dict(row, state=f"can't find {row['file']}: no such home folder")
     try:
         s = os.lstat(p)
+    except ValueError:
+        return dict(row, state=f"{row['file']} is not a usable path")
     except FileNotFoundError:
         why = pair_problem(cfg, p, episodes)
         return dict(row, canPair=not why, state="not paired" + (f": {why}" if why else ""))
@@ -161,11 +175,13 @@ def login(cfg, kind, episodes=None):
     if s.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         return dict(row, state=f"readable by others: chmod 600 {row['file']}")
     try:
-        empty = not config.read_secret_file(p)       # read here only to see that it holds something; never sent on
+        held = config.read_secret_file(p)       # read here only to see that it is usable; never sent on
     except (SystemExit, OSError, UnicodeDecodeError) as e:
         return dict(row, state=f"can't read it: {e}")
-    if empty:
+    if not held:
         return dict(row, state="empty: delete it, then pair again")
+    if not TOKEN_TEXT.fullmatch(held):
+        return dict(row, state="holds spaces or other characters a login can't carry (a 'Bearer ' prefix?)")
     return dict(row, ok=True, state=f"paired · mode {stat.S_IMODE(s.st_mode):o}")
 
 
@@ -205,7 +221,7 @@ def read_report(cfg, root, which, jobs):
         rep = json.loads(raw) if len(raw) <= MAX_REPORT else None
     except (ValueError, UnicodeDecodeError):
         rep = None
-    if not _well_formed(rep, which) or rep.get("job") != run.get("name") or rep.get("complete") is not True:
+    if not _well_formed(rep, which, cfg) or rep.get("job") != run.get("name") or rep.get("complete") is not True:
         return None, run, "didn't finish its report: see its output"
     if rep.get("fingerprint") != config.fingerprint(cfg):
         return None, run, "the config changed since: run it again"
@@ -213,7 +229,7 @@ def read_report(cfg, root, which, jobs):
     return rep, run, None
 
 
-def _well_formed(rep, which):
+def _well_formed(rep, which, cfg=None):
     """A report the page can read without tripping: the fields it uses have the types it expects, and every row an
     air check always makes is there."""
     if not isinstance(rep, dict) or not isinstance(rep.get("rows"), list) or not rep["rows"]:
@@ -228,8 +244,12 @@ def _well_formed(rep, which):
             return False
         if keys.count("clock") + keys.count("air_token") != 1:     # air check always says one or the other
             return False
-    elif not isinstance(rep.get("hosts"), dict):
-        return False
+    else:
+        if not isinstance(rep.get("hosts"), dict) or set(rep["hosts"]) != set(table(cfg, "cast")):
+            return False               # one entry per configured host
+        names = [r.get("name") for r in rep["rows"]]
+        if "ffmpeg" not in names or not any(n in ("station API", "station login") for n in names):
+            return False
     if "hosts" in rep and not (isinstance(rep["hosts"], dict) and all(isinstance(h, dict) for h in rep["hosts"].values())):
         return False
     said = rep.get("said")
@@ -284,6 +304,8 @@ def inside(cfg, rel, also=()):
     not in the kit's working folders and not one of the login files. Else None."""
     if not isinstance(rel, str) or not rel or ".." in Path(rel).parts:
         return None                      # a .. after a linked folder means something else to the writer
+    if rel.startswith("~") and os.path.expanduser(rel) == rel:
+        return None                      # ~someone who doesn't exist
     norm = os.path.normpath(os.path.expanduser(rel))
     root = os.path.normpath(str(cfg.get("_root") or ""))
     if os.path.isabs(norm):          # an absolute path is fine when it lies inside the config's folder
@@ -419,6 +441,9 @@ def gather(cfg, root, jobs, problem=None, setup_only=False, episodes=None):
     out["config"] = config_rows(cfg)
     ready.append(problem is None and all(r["ok"] for r in out["config"]))
     out["logins"] = [login(cfg, "prep", episodes), login(cfg, "air", episodes)]
+    if problem:                          # the page won't pair while the config on disk is refused
+        out["logins"] = [dict(r, canPair=False) for r in out["logins"]]
+    out["pairKey"] = pair_key(cfg)
     ready.append(all(r["ok"] for r in out["logins"]))
     out["hosts"] = hosts(cfg, root, check)
     out["said"] = (check or {}).get("said") if isinstance((check or {}).get("said"), dict) else None

@@ -32,6 +32,9 @@ def main(argv=None):
     want = os.environ.get("CROSSTALK_PAIR_DEST")       # set by the web page: the file it checked
     if want and os.path.realpath(path) != want:
         raise SystemExit("the config changed since the page checked where this token goes: reload the page and look")
+    api = os.environ.get("CROSSTALK_PAIR_API")         # set by the web page: the station the code is for
+    if api is not None and api != cfg["station"].get("api", ""):
+        raise SystemExit("the station address changed since the page checked it: reload the page and pair again")
     if path.exists():
         raise SystemExit(f"{path} exists: revoke that token in the web admin and delete the file first")
     config._check_transport(cfg)

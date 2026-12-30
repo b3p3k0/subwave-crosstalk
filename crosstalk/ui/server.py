@@ -1190,12 +1190,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.st.config_problem:
             raise ValueError(f"not pairing while the config on disk doesn't load as the page runs it: "
                              f"{self.st.config_problem}")
+        if body.get("pairKey") != ui_setup.pair_key(self.st.cfg):
+            raise ValueError("the station address changed since this Pair was opened: reload Setup and pair again")
         row = ui_setup.login(self.st.cfg, kind, self.st.episodes)
         if not row["canPair"]:
             raise ValueError(f"nothing to pair: {row['state']}")
         dest = os.path.realpath(config.path_of(self.st.cfg, row["file"]))
         # the command checks it writes exactly here: a config changed meanwhile can't send the token elsewhere
-        return action, f"Pair the {kind} token", ["pair", kind], "", True, code, dest
+        return action, f"Pair the {kind} token", ["pair", kind], "", True, code, \
+            {"CROSSTALK_PAIR_DEST": dest, "CROSSTALK_PAIR_API": str(self.st.cfg["station"].get("api", ""))}
 
     def _action(self, body):
         if body.get("action") == "pair":
@@ -1213,7 +1216,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError as e:
             return self._error(409, f"couldn't start it: {self._plain(e)}")
         try:
-            env = {"CROSSTALK_PAIR_DEST": code[1]} if len(code) > 1 else None
+            env = code[1] if len(code) > 1 else None
             rec = self.st.jobs.start(action, label, args, ep, with_config, stdin_text=code[0] if code else None,
                                      env=env)
         except ui_jobs.Busy as e:
@@ -1393,8 +1396,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             values = list(_strings(tomllib.loads(text)))
         except tomllib.TOMLDecodeError:
             pass
+        joined = re.sub(r"\\[ \t]*\r?\n\s*", "", text)      # a line-ending backslash joins lines in TOML
         unescaped = re.sub(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([btnfre\"\\\\]))",
-                           _unescape, text)            # TOML's escapes, even in a config that doesn't parse
+                           _unescape, joined)          # TOML's escapes, even in a config that doesn't parse
         values.append(unescaped)
 
         def has_login(s):

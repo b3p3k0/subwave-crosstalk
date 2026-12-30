@@ -103,7 +103,7 @@ function stepLogins(g) {
     const [name, what, scopes] = LOGIN[r.kind];
     const who = el("span");
     who.append(el("b", "", name), document.createTextNode(` · ${what}`));
-    const pair = r.canPair ? actButton("Pair", () => askPair(r.kind), "accent") : "";
+    const pair = r.canPair ? actButton("Pair", () => askPair(r.kind, g.pairKey), "accent") : "";
     return { flagged: !r.ok, cells: [who, mono(scopes), mono(r.file || "—"),
                                      badge(r.state, r.ok ? "solid" : "danger"), { v: pair, cls: "right" }] };
   })));
@@ -220,7 +220,7 @@ function baseName(p) {
 
 // ---- questions and listening
 
-async function askPair(kind) {
+async function askPair(kind, pairKey) {
   const code = formInput("text", "", { inputmode: "numeric", maxlength: "6", autocomplete: "one-time-code",
                                        pattern: "[0-9]{6}", placeholder: "123456" });
   const [name, , scopes] = LOGIN[kind];
@@ -236,7 +236,7 @@ async function askPair(kind) {
     toast("A pairing code is six digits.", "err");
     return;
   }
-  runAction({ action: "pair", kind, code: value });
+  runAction({ action: "pair", kind, code: value, pairKey });   // the station this dialog was opened for
 }
 
 async function askSay() {

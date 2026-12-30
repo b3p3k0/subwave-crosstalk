@@ -60,6 +60,8 @@ def _check_shape(cfg):
         for k in keys:
             if k in (cfg.get(t) or {}) and not isinstance(cfg[t][k], str):
                 raise ConfigError(f"{t}.{k} must be text")
+            if "\x00" in str((cfg.get(t) or {}).get(k, "")):
+                raise ConfigError(f"{t}.{k} has a NUL character in it")
 
 
 def fingerprint(cfg):
