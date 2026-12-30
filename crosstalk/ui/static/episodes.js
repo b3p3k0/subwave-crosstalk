@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Episodes page: the list of episode folders, and one episode's tabs. Read only. Needs common.js first.
+// The Episodes page: the list of episode folders, and one episode's tabs. Needs common.js and actions.js first.
 // Everything shown is set with textContent; Markdown files are drawn by a small reader that makes headings,
 // tables, lists, paragraphs, bold, italics and code, and never HTML or links.
 "use strict";
@@ -310,12 +310,17 @@ function marksList(f) {
 
 const TAB = {
   plan(d, box) {
+    const planParts = d.parts.map((p) => p.part);
+    box.appendChild(toolbar(editButton("Edit lineup", "PLAN.md", { title: "Lineup" }),
+                            editButton("New part", `plans/part${nextPart(planParts)}.json`, { title: "New part" })));
     if (d.planMd) box.appendChild(doc(d.planMd, "Lineup"));
     if (!d.parts.length) box.appendChild(empty("No plans yet", "Each part's plan goes in plans/partN.json."));
     for (const p of d.parts) {
       const card = el("div", "doc");
       const head = el("div", "card-head");
-      head.append(el("span", "title", `Part ${p.part}`), el("span", "sub", `plans/part${p.part}.json`));
+      head.append(el("span", "title", `Part ${p.part}`), el("span", "sub", `plans/part${p.part}.json`),
+                  headButtons(editButton("Edit", `plans/part${p.part}.json`, { title: `Plan for part ${p.part}` }),
+                              actButton("Write a draft", () => askWrite(p.part))));
       card.appendChild(head);
       const body = el("div", "doc-body");
       if (p.error) body.appendChild(el("div", "alert", p.error));
@@ -351,6 +356,7 @@ const TAB = {
   },
 
   facts(d, box) {
+    box.appendChild(toolbar(editButton("Edit fact sheet", "FACTS.md", { title: "Fact sheet" })));
     const byId = outletsById(d);
     const oc = d.outlets || {};
     const marked = (oc.facts || []).filter((f) => f.marks.length);
@@ -416,16 +422,26 @@ const TAB = {
 
   drafts(d, box) {
     if (!d.drafts.length) {
-      box.appendChild(empty("No drafts yet", "crosstalk write puts each draft in writing/partN-sSEED.txt."));
+      box.appendChild(empty("No drafts yet", "Write one from a part's plan, on the Plan tab: crosstalk write puts each "
+        + "draft in writing/partN-sSEED.txt."));
       return;
     }
     const parts = [...new Set(d.drafts.map((x) => x.part))];
     const n = pickOf("drafts", parts);
     box.appendChild(partPicker(parts, "drafts", () => drawTab()));
+    box.appendChild(toolbar(actButton(`Write another draft of part ${n}`, () => askWrite(n))));
     for (const x of d.drafts.filter((y) => y.part === n)) {
       const card = el("div", "doc");
       const head = el("div", "card-head");
-      head.append(el("span", "title", `Seed ${x.seed}`), el("span", "sub", `writing/${x.name}`));
+      head.append(el("span", "title", `Seed ${x.seed}`), el("span", "sub", `writing/${x.name}`),
+                  headButtons(plainButton("Start the script from this draft", () => {
+                    if (x.truncated) {
+                      toast("This draft is too long to copy from the page: open it in an editor.", "err", 8000);
+                      return;
+                    }
+                    openEditor(`script/part${x.part}.txt`, { text: x.text, title: `Script from seed ${x.seed}`,
+                      note: "The draft is copied in. Edit it for the ear, check each tag against its fact, then Save." });
+                  })));
       card.appendChild(head);
       const body = el("div", "doc-body");
       if (x.request) body.appendChild(kv(Object.entries(x.request)));
@@ -437,12 +453,19 @@ const TAB = {
   },
 
   script(d, box) {
+    const notesBtn = editButton("Edit notes on the edit", "EDIT-NOTES.md", { title: "What the edit changed" });
     if (!d.parts.length) {
-      box.appendChild(empty("No script yet", "The edited script for each part goes in script/partN.txt."));
+      box.appendChild(toolbar(editButton("New script", "script/part1.txt", { title: "New script" }), notesBtn));
+      box.appendChild(empty("No script yet", "The edited script for each part goes in script/partN.txt. Start one "
+        + "from a draft on the Drafts tab, or write it here."));
     } else {
       const parts = d.parts.map((p) => p.part);
       const n = pickOf("script", parts);
       box.appendChild(partPicker(parts, "script", () => drawTab()));
+      box.appendChild(toolbar(editButton(`Edit part ${n}`, `script/part${n}.txt`, { title: `Script, part ${n}` }),
+                              actButton(`Record part ${n}`, () => askRecord(n)),
+                              editButton("New script", `script/part${nextPart(parts)}.txt`, { title: "New script" }),
+                              notesBtn));
       const p = d.parts.find((x) => x.part === n);
       const grid = el("div", "script-grid");
       const lines = el("div", "script-lines");
@@ -526,19 +549,15 @@ const TAB = {
 
   audio(d, box) {
     if (!d.parts.length) {
-      box.appendChild(empty("No recordings yet", "crosstalk render writes each part to audio/partN/."));
+      box.appendChild(empty("No recordings yet", "Record a part from the Script tab: crosstalk render writes each part to audio/partN/."));
       return;
     }
     for (const p of d.parts) {
       const card = el("div", "doc");
       const head = el("div", "card-head");
       head.append(el("span", "title", `Part ${p.part}`), el("span", "sub", `audio/part${p.part}/`));
-      if (p.hasAudio) {
-        const b = el("button", "btn sm head-btn", "Listen");
-        b.type = "button";
-        b.addEventListener("click", () => openListen(p.part, p.audioName));
-        head.appendChild(b);
-      }
+      head.appendChild(headButtons(p.hasAudio ? plainButton("Listen", () => openListen(p.part, p.audioName)) : null,
+                                   actButton("Record again", () => askRecord(p.part, true))));
       card.appendChild(head);
       const body = el("div", "doc-body");
       if (p.error) body.appendChild(el("div", "alert", p.error));
@@ -569,6 +588,11 @@ const TAB = {
   },
 
   air(d, box) {
+    box.appendChild(toolbar(actButton("Check the station", () => runAction({ action: "check", episode: view.ep })),
+                            actButton("Dry run", () => runAction({ action: "dryrun", episode: view.ep })),
+                            actButton("Upload", () => askUpload(null), "solid"),
+                            actButton("Clean up", askCleanup, "danger")));
+    approvalCard(box);
     if (!d.parts) return;
     const card = el("div", "doc");
     const head = el("div", "card-head");
@@ -618,6 +642,7 @@ const TAB = {
   },
 
   sources(d, box) {
+    box.appendChild(toolbar(actButton("Make the sources page", askSources)));
     const card = el("div", "doc");
     const head = el("div", "card-head");
     head.append(el("span", "title", "Sources page"), el("span", "sub", "what crosstalk sources last made"));
@@ -630,7 +655,7 @@ const TAB = {
         body.appendChild(el("p", "note-text", "Made before air, with every part. Run crosstalk sources again after the show: it then keeps only what aired."));
       }
     } else {
-      body.appendChild(el("p", "note-text", "Not made yet. Run crosstalk sources before air, so listeners can check the facts while the show plays."));
+      body.appendChild(el("p", "note-text", "Not made yet. Make it before air, so listeners can check the facts while the show plays."));
     }
     card.appendChild(body);
     box.appendChild(card);
@@ -706,6 +731,7 @@ async function loadTab(quiet) {
   tabBusy = true;
   if (!quiet) {
     tabData = null;
+    forgetApproval();
     drawTab();
   }
   try {
@@ -763,6 +789,21 @@ async function start() {
   const s = await startShell();
   if (s.show) showName = s.show;
   act("listenClose").addEventListener("click", () => $("listenDialog").close());
+  act("newEpisode").addEventListener("click", () => askNewEpisode(((list && list.episodes) || []).map((r) => r.episode)));
+  startActions((fin) => {        // an action ended, or a file was saved: read the folder again
+    forgetApproval();
+    if (fin && fin.action === "new" && fin.code === 0 && fin.episode) {
+      list = null;
+      go(fin.episode, "plan");
+      return;
+    }
+    if (view.ep) {
+      loadTab(true);
+      loadList().then(() => text("epLede", epLede()));
+    } else {
+      loadList();
+    }
+  });
   $("listenDialog").addEventListener("close", () => {
     const a = $("listenAudio");
     a.pause();

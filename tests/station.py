@@ -115,12 +115,14 @@ def make_server(st, port=0, host="127.0.0.1"):
             if p == "/":
                 return self.send(200, self.page().encode(), "text/html; charset=utf-8")
             if p == "/api/health":
-                return self.send(200, {"ok": True, "test_station": True})
+                return self.send(200, {"status": "on-air", "test_station": True})
             if p == "/api/schedule":
                 return self.send(200, {"override": st.override})
             if p == "/api/now-playing":
-                return self.send(200, {"context": {"activeShow": {"id": st.show}},
-                                       "title": "Test tone", "artist": "The test station"})
+                return self.send(200, {"context": {"activeShow": {"id": st.show, "name": "Test show"},
+                                                   "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+                                       "nowPlaying": {"title": "Test tone", "artist": "The test station"},
+                                       "streamOnline": True, "listeners": {"current": 0}})
             if not self.authed():
                 return
             if p == "/api/settings":

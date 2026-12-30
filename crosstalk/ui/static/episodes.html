@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/static/subwave.css?v=dev">
 <link rel="stylesheet" href="/static/kit.css?v=dev">
 <script src="/static/common.js?v=dev" defer></script>
+<script src="/static/actions.js?v=dev" defer></script>
 <script src="/static/episodes.js?v=dev" defer></script>
 </head>
 <body>
@@ -75,11 +76,17 @@
         reverse proxy with TLS.
       </div>
 
+      <!-- the action running now, or the last one -->
+      <section class="card job-strip" data-bind="jobStrip" hidden></section>
+
       <!-- the list -->
       <section class="card masthead" data-bind="listHead">
         <div>
           <h2>Episodes</h2>
-          <p class="lede">One folder for each air date. The next to air is on top, then the ones after it; aired episodes follow, newest first. Read only for now.</p>
+          <p class="lede">One folder for each air date. The next to air is on top, then the ones after it; aired episodes follow, newest first. Every action runs the kit's own command on this machine and shows its output.</p>
+        </div>
+        <div class="actions">
+          <button class="btn accent" type="button" data-action="newEpisode">New episode</button>
         </div>
       </section>
       <div class="alert" data-bind="listError" hidden></div>
@@ -118,6 +125,27 @@
     <p class="note-text" data-bind="listenNote"></p>
   </div>
   <div class="foot"><button class="btn ghost" type="button" data-action="listenClose">Close</button></div>
+</dialog>
+<dialog class="dialog" data-bind="askDialog" aria-labelledby="ask-title">
+  <div class="bar" id="ask-title" data-bind="askTitle"></div>
+  <div class="body" data-bind="askBody"></div>
+  <div class="foot">
+    <button class="btn ghost" type="button" data-action="askCancel">Cancel</button>
+    <button class="btn accent" type="button" data-action="askOk">OK</button>
+  </div>
+</dialog>
+<dialog class="dialog wide edit" data-bind="editDialog" aria-labelledby="edit-title">
+  <div class="bar" id="edit-title" data-bind="editTitle">Edit</div>
+  <div class="body">
+    <p class="note-text" data-bind="editNote"></p>
+    <textarea class="textarea editor" data-bind="editText" spellcheck="false" autocomplete="off"></textarea>
+    <div class="alert" data-bind="editError" hidden></div>
+  </div>
+  <div class="foot">
+    <span class="note-text grow" data-bind="editSize"></span>
+    <button class="btn ghost" type="button" data-action="editCancel">Cancel</button>
+    <button class="btn accent" type="button" data-action="editSave">Save</button>
+  </div>
 </dialog>
 <div class="toasts" aria-live="polite"></div>
 </body>
