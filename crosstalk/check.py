@@ -9,6 +9,7 @@ With --report, also writes each result to FILE as JSON (the web page's Setup rea
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import time
@@ -162,12 +163,17 @@ def write_report(path, report):
     write_json(Path(path), _redacted(dict(report, at=time.time())), 0o600)
 
 
+SECRET_KEYS = re.compile(r"(?i)password|passwd|token|secret|authorization|api[_-]?key|cookie")
+
+
 def _redacted(v):
-    """Every string in the report redacted on its own: the structure and the keys are left alone."""
+    """Every string in the report redacted on its own, and any value filed under a secret-sounding key masked: the
+    structure and the keys are left alone."""
     if isinstance(v, str):
         return http.redact(v)
     if isinstance(v, dict):
-        return {k: _redacted(x) for k, x in v.items()}
+        return {k: "***" if isinstance(k, str) and SECRET_KEYS.search(k) and not isinstance(x, (dict, list, bool))
+                else _redacted(x) for k, x in v.items()}
     if isinstance(v, list):
         return [_redacted(x) for x in v]
     return v

@@ -29,6 +29,9 @@ def main(argv=None):
     if not f:
         raise SystemExit(f"set station.{key} in the config first: the token is saved there")
     path = config.path_of(cfg, f)
+    want = os.environ.get("CROSSTALK_PAIR_DEST")       # set by the web page: the file it checked
+    if want and os.path.realpath(path) != want:
+        raise SystemExit("the config changed since the page checked where this token goes: reload the page and look")
     if path.exists():
         raise SystemExit(f"{path} exists: revoke that token in the web admin and delete the file first")
     config._check_transport(cfg)
@@ -40,8 +43,8 @@ def main(argv=None):
     name = a.name or f"crosstalk-{a.kind}"
     res = http.call_json("POST", cfg["station"]["api"].rstrip("/") + "/pair", {"code": code, "name": name}, timeout=20)
     token = res.get("token") if isinstance(res, dict) else None
-    if not isinstance(token, str) or not token:
-        raise SystemExit("the station answered without a token")
+    if not isinstance(token, str) or not re.fullmatch(r"[\x21-\x7e]+", token):
+        raise SystemExit("the station answered without a usable token")
     http.register_secret(token)
     raw = res.get("scopes")
     scopes = sorted(http.redact(s) for s in raw if isinstance(s, str)) if isinstance(raw, list) else []

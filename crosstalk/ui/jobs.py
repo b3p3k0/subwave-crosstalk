@@ -112,7 +112,7 @@ class Jobs:
 
     # -- running
 
-    def start(self, action, label, args, episode="", config=True, stdin_text=None):
+    def start(self, action, label, args, episode="", config=True, stdin_text=None, env=None):
         """Run `python3 -m crosstalk ARGS [--config PATH]` in the config's folder. Raises Busy when an action
         is already running. STDIN_TEXT (a pairing code) goes to the command's standard input: never on its
         command line, in its record or in its log."""
@@ -123,7 +123,8 @@ class Jobs:
             name = f"{now:%Y%m%d-%H%M%S}-{now.microsecond // 1000:03d}-{action}"
             argv = self._argv(args, config)
             env = dict(os.environ, PYTHONUNBUFFERED="1", CROSSTALK_JOB=name,     # a report names the run it belongs to
-                       PYTHONPATH=os.pathsep.join(x for x in (str(KIT), os.environ.get("PYTHONPATH")) if x))
+                       PYTHONPATH=os.pathsep.join(x for x in (str(KIT), os.environ.get("PYTHONPATH")) if x),
+                       **(env or {}))
             rec = {"name": name, "action": action, "label": label, "episode": episode,
                    "command": self.shown(argv), "started": time.time(), "ended": None, "code": None,
                    "pid": None, "ticks": None, "cancelled": False}

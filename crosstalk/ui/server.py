@@ -254,6 +254,7 @@ class State:
         self.asset_tag = secrets.token_hex(6)      # opaque: says nothing about the code it serves
         self.plain_lan = not self.loopback   # no TLS here: off this machine, everything travels in the clear
         self.secrets_seen = set()
+        self.routing = threading.Lock()  # a pairing and a change to where logins go never overlap
         self.jobs = ui_jobs.Jobs(cfg, scrub=self.scrub_secrets)
 
     def refresh(self):
@@ -1186,17 +1187,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise ValueError("pair which token: prep or air?")
         if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
             raise ValueError("a pairing code is six digits")
-        row = ui_setup.login(self.st.cfg, kind)
+        if self.st.config_problem:
+            raise ValueError(f"not pairing while the config on disk doesn't load as the page runs it: "
+                             f"{self.st.config_problem}")
+        row = ui_setup.login(self.st.cfg, kind, self.st.episodes)
         if not row["canPair"]:
             raise ValueError(f"nothing to pair: {row['state']}")
         dest = os.path.realpath(config.path_of(self.st.cfg, row["file"]))
-        eps = os.path.realpath(self.st.episodes)
-        if not dest.endswith(".token") or os.path.commonpath([dest, eps]) == eps:
-            raise ValueError(f"{row['key']} should name a .token file outside the episodes folder (the example's "
-                             "secrets/prep.token, say): the page pairs into nothing else")
-        return action, f"Pair the {kind} token", ["pair", kind], "", True, code
+        # the command checks it writes exactly here: a config changed meanwhile can't send the token elsewhere
+        return action, f"Pair the {kind} token", ["pair", kind], "", True, code, dest
 
     def _action(self, body):
+        if body.get("action") == "pair":
+            with self.st.routing:       # held until the pairing is the page's current job
+                return self._action_locked(body)
+        return self._action_locked(body)
+
+    def _action_locked(self, body):
         try:
             action, label, args, ep, with_config, *code = self._command(body)
         except LookupError as e:
@@ -1206,7 +1213,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError as e:
             return self._error(409, f"couldn't start it: {self._plain(e)}")
         try:
-            rec = self.st.jobs.start(action, label, args, ep, with_config, stdin_text=code[0] if code else None)
+            env = {"CROSSTALK_PAIR_DEST": code[1]} if len(code) > 1 else None
+            rec = self.st.jobs.start(action, label, args, ep, with_config, stdin_text=code[0] if code else None,
+                                     env=env)
         except ui_jobs.Busy as e:
             return self._error(409, str(e))
         except OSError as e:
@@ -1337,7 +1346,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _setup_summary(self):
         try:
-            return ui_setup.summary(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem, self.st.setup_only)
+            return ui_setup.summary(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem, self.st.setup_only,
+                                    self.st.episodes)
         except CONFIG_ERRORS + (KeyError,):       # every page needs the session: a count is never worth losing it
             return None
 
@@ -1345,7 +1355,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._signed_in():
             return self._error(401, "signed out")
         try:
-            g = ui_setup.gather(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem, self.st.setup_only)
+            g = ui_setup.gather(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem, self.st.setup_only,
+                                self.st.episodes)
         except CONFIG_ERRORS as e:
             return self._error(409, f"can't read the setup: {self._plain(e)}")
         g["stationAdmin"] = None if self.st.setup_only else self._station_admin()
@@ -1382,8 +1393,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             values = list(_strings(tomllib.loads(text)))
         except tomllib.TOMLDecodeError:
             pass
-        unescaped = re.sub(r"\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})",
-                           lambda m: _char(m.group(1) or m.group(2)), text)     # TOML escapes, even in broken TOML
+        unescaped = re.sub(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([btnfre\"\\\\]))",
+                           _unescape, text)            # TOML's escapes, even in a config that doesn't parse
         values.append(unescaped)
 
         def has_login(s):
@@ -1466,8 +1477,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise editor.Conflict(f"the {label} now points at {rel}, not the file you opened: copy your text, "
                                       "reload, and look again")
             if which == "config":
-                check = self._config_check
-            new = editor.save_in(root, rel, body.get("text"), version, check)
+                with self.st.routing:   # never while a pairing is starting
+                    new = editor.save_in(root, rel, body.get("text"), version, self._config_check)
+            else:
+                new = editor.save_in(root, rel, body.get("text"), version, check)
         except LookupError as e:
             return self._error(404, str(e))
         except editor.Conflict as e:
@@ -1584,6 +1597,13 @@ class Server(http.server.ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+
+TOML_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", "e": "\x1b", '"': '"', "\\": "\\"}
+
+
+def _unescape(m):
+    return _char(m.group(1) or m.group(2)) if (m.group(1) or m.group(2)) else TOML_ESCAPES[m.group(3)]
 
 
 def _char(hexdigits):

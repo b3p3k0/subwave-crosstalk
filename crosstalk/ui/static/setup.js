@@ -124,7 +124,9 @@ function stepHosts(g) {
   const bad = g.hosts.filter((h) => !(h.noteOk && h.voiceOk)).length;
   const rules = g.rules.editable ? plainButton("Edit house rules", () => openEditor("rules", { setup: true, title: "Edit" })) : null;
   const say = actButton("Record a test line", askSay);
-  const [s, body] = card("4 · Hosts", "one [cast.TAG] each: persona, character note, voice", [rules, say], stepMark(!bad, bad));
+  const ready = !!(g.steps && g.steps[3]);          // the server's count: notes, voices, and a passing check
+  const [s, body] = card("4 · Hosts", "one [cast.TAG] each: persona, character note, voice", [rules, say],
+                         stepMark(ready, bad || 1));
   const checked = g.hosts.some((h) => h.voiceOk !== null && h.voiceOk !== undefined);
   body.appendChild(table(["Tag", "Name", "Persona", "On the station", "Character note", "Voice", ""], g.hosts.map((h) => {
     const on = h.onStation === true ? badge("yes", "solid") : h.onStation === false ? badge("missing", "danger")

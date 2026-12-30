@@ -118,10 +118,19 @@ def config_rows(cfg):
     return out
 
 
-def login(cfg, kind):
+def pair_problem(cfg, path, episodes):
+    """Why the page won't pair into PATH (None when it will): only a .token file, never inside the episodes folder."""
+    dest = os.path.realpath(path)
+    eps = os.path.realpath(episodes) if episodes else None
+    if not dest.endswith(".token") or (eps and os.path.commonpath([dest, eps]) == eps):
+        return "the page pairs only into a .token file outside the episodes folder (the example's secrets/prep.token)"
+    return None
+
+
+def login(cfg, kind, episodes=None):
     """One operator token's state, from the environment or its file. The file is read only to see that it isn't
     blank; the token never leaves this function."""
-    st = cfg.get("station") or {}
+    st = table(cfg, "station")
     env, key = ("SUBWAVE_AIR_TOKEN", "air_token_file") if kind == "air" else ("SUBWAVE_TOKEN", "token_file")
     row = {"kind": kind, "key": f"station.{key}", "file": st.get(key) if isinstance(st.get(key), str) else None,
            "ok": False, "canPair": False, "state": ""}
@@ -133,7 +142,7 @@ def login(cfg, kind):
             try:
                 config.admin_login(cfg)
                 fallback = "admin login (fallback)"
-            except (SystemExit, OSError, ValueError, UnicodeDecodeError):
+            except (SystemExit, OSError, ValueError, UnicodeDecodeError, RuntimeError):
                 pass
         return dict(row, ok=bool(fallback), state=fallback or f"set {row['key']} in the config first")
     try:
@@ -143,7 +152,8 @@ def login(cfg, kind):
     try:
         s = os.lstat(p)
     except FileNotFoundError:
-        return dict(row, canPair=True, state="not paired")
+        why = pair_problem(cfg, p, episodes)
+        return dict(row, canPair=not why, state="not paired" + (f": {why}" if why else ""))
     except OSError as e:
         return dict(row, state=f"can't read it: {e.strerror or e}")
     if not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid():
@@ -210,9 +220,13 @@ def _well_formed(rep, which):
         return False
     if not all(isinstance(r, dict) and isinstance(r.get("ok"), bool) for r in rep["rows"]):
         return False
+    if not isinstance(rep.get("failed"), bool):
+        return False
     if which == "aircheck":
         keys = [r.get("key") for r in rep["rows"]]
         if not all(isinstance(k, str) for k in keys) or not {k for k, _, _ in STATION_ROWS[:5]} <= set(keys):
+            return False
+        if keys.count("clock") + keys.count("air_token") != 1:     # air check always says one or the other
             return False
     elif not isinstance(rep.get("hosts"), dict):
         return False
@@ -268,8 +282,8 @@ NOT_NOTES = ("ui-jobs", "check-voices", "secrets")
 def inside(cfg, rel, also=()):
     """REL from the config as a note or rules file the page may edit: inside the config's folder, a .md or .txt file,
     not in the kit's working folders and not one of the login files. Else None."""
-    if not isinstance(rel, str) or not rel:
-        return None
+    if not isinstance(rel, str) or not rel or ".." in Path(rel).parts:
+        return None                      # a .. after a linked folder means something else to the writer
     norm = os.path.normpath(os.path.expanduser(rel))
     root = os.path.normpath(str(cfg.get("_root") or ""))
     if os.path.isabs(norm):          # an absolute path is fine when it lies inside the config's folder
@@ -299,10 +313,10 @@ def inside(cfg, rel, also=()):
 
 def protected(cfg):
     """Files the page never opens as a note: the config itself and every login file it names."""
-    st = cfg.get("station") or {}
+    st = table(cfg, "station")
     out = [str(cfg["_path"])] if cfg.get("_path") else []
     for f in [st.get(k) for k in ("token_file", "air_token_file", "admin_env_file")] + \
-             [(cfg.get("ui") or {}).get("password_file")]:
+             [table(cfg, "ui").get("password_file")]:
         if isinstance(f, str) and f:
             try:
                 out.append(str(config.path_of(cfg, f)))
@@ -390,7 +404,7 @@ def logins_exist(cfg):
     return False
 
 
-def gather(cfg, root, jobs, problem=None, setup_only=False):
+def gather(cfg, root, jobs, problem=None, setup_only=False, episodes=None):
     """Everything the Setup page shows, and the count of steps ready."""
     mach = machine()
     out = {"setupOnly": setup_only, "configFile": str(cfg.get("_path") or ""), "configProblem": problem,
@@ -404,7 +418,7 @@ def gather(cfg, root, jobs, problem=None, setup_only=False):
     air, air_run, air_why = read_report(cfg, root, "aircheck", jobs)
     out["config"] = config_rows(cfg)
     ready.append(problem is None and all(r["ok"] for r in out["config"]))
-    out["logins"] = [login(cfg, "prep"), login(cfg, "air")]
+    out["logins"] = [login(cfg, "prep", episodes), login(cfg, "air", episodes)]
     ready.append(all(r["ok"] for r in out["logins"]))
     out["hosts"] = hosts(cfg, root, check)
     out["said"] = (check or {}).get("said") if isinstance((check or {}).get("said"), dict) else None
@@ -420,8 +434,8 @@ def gather(cfg, root, jobs, problem=None, setup_only=False):
     return out
 
 
-def summary(cfg, root, jobs, problem=None, setup_only=False):
-    g = gather(cfg, root, jobs, problem, setup_only)
+def summary(cfg, root, jobs, problem=None, setup_only=False, episodes=None):
+    g = gather(cfg, root, jobs, problem, setup_only, episodes)
     return {"ready": g["ready"], "of": g["of"], "setupOnly": setup_only}
 
 

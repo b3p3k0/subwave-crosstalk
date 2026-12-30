@@ -814,3 +814,69 @@ def test_a_report_row_of_the_wrong_type_never_breaks_setup(desk, tmp_path):
 def test_escaped_logins_are_found_in_a_config_that_doesnt_parse(bare):
     b = bare('[station\napi = "http://u:p\\u0040127.0.0.1"\n')
     assert b.get("/api/ui/setup/file?file=config")[0] == 409
+
+
+# ---- the review's findings (third confirm pass)
+
+def test_no_pairing_while_the_config_on_disk_is_refused(desk):
+    touch_config(desk, 'air_token_file = "token"', 'air_token_file = "air.token"')
+    desk.get("/api/ui/setup")
+    desk.st.config_problem = "[ui] password_file now names another file: restart crosstalk ui"
+    code, out = desk.post("/api/ui/action", {"action": "pair", "kind": "air", "code": "123456"})
+    assert code == 400 and "doesn't load" in out["error"] and desk.station.paired == []
+
+
+def test_pair_writes_only_where_the_page_checked(desk, tmp_path):
+    touch_config(desk, 'air_token_file = "token"', 'air_token_file = "air.token"')
+    env = dict(os.environ, PYTHONPATH=str(KIT), CROSSTALK_PAIR_DEST=str(tmp_path / "elsewhere.token"))
+    p = subprocess.run([sys.executable, "-m", "crosstalk", "pair", "air", "--config", str(desk.cfg["_path"])],
+                       input="123456\n", env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode != 0 and "changed since the page checked" in p.stderr
+    assert desk.station.paired == [] and not (tmp_path / "air.token").exists()
+
+
+def test_a_station_token_a_login_cant_carry_is_never_saved(desk, tmp_path):
+    touch_config(desk, 'air_token_file = "token"', 'air_token_file = "air.token"')
+    desk.station.pair_token = "two words"
+    job = desk.run({"action": "pair", "kind": "air", "code": "123456"})
+    assert job["code"] != 0 and not (tmp_path / "air.token").exists()
+
+
+def test_secret_sounding_fields_are_masked_in_reports():
+    from crosstalk import check
+    out = check._redacted({"status": "on-air", "password": "p4ss-word-value", "nested": {"api_key": "k-123456"}})
+    assert out == {"status": "on-air", "password": "***", "nested": {"api_key": "***"}}
+
+
+def test_a_note_path_with_dot_dot_is_refused(tmp_path):
+    (tmp_path / "cast").mkdir()
+    (tmp_path / "cast" / "a.md").write_text("x")
+    cfg = {"_root": tmp_path, "_path": tmp_path / "crosstalk.toml"}
+    assert ui_setup.inside(cfg, "cast/../cast/a.md") is None
+    assert ui_setup.inside(cfg, "cast/a.md") == "cast/a.md"
+
+
+def test_an_air_report_without_its_clock_row_doesnt_count(desk, tmp_path):
+    desk.run({"action": "aircheck"})
+    rep = tmp_path / "ui-jobs" / "setup-air-check.json"
+    body = json.loads(rep.read_text())
+    body["rows"] = [r for r in body["rows"] if r["key"] not in ("clock", "air_token")]
+    rep.write_text(json.dumps(body))
+    assert not desk.get("/api/ui/setup")[1]["checks"]["aircheck"]["reported"]
+
+
+def test_an_admin_file_under_an_unknown_home_keeps_setup_open(desk):
+    touch_config(desk, '\ntoken_file = "token"\n', '\nadmin_env_file = "~nosuchuser_xyz/admin.env"\n')
+    code, g = desk.get("/api/ui/setup")
+    assert code == 200 and not g["logins"][0]["ok"]
+
+
+def test_pair_is_not_offered_where_the_page_wont_pair(desk):
+    touch_config(desk, 'air_token_file = "token"', 'air_token_file = "air.tok"')
+    row = desk.get("/api/ui/setup")[1]["logins"][1]
+    assert not row["canPair"] and ".token" in row["state"]
+
+
+def test_toml_escapes_are_undone_before_looking_for_logins(bare):
+    b = bare('[station\nname = "x"\napi = "http://u:p\\u0040h"\nnote = "a\\tb"\n')
+    assert b.get("/api/ui/setup/file?file=config")[0] == 409
