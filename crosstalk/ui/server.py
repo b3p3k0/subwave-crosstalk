@@ -55,8 +55,9 @@ SETUP_ONLY_POST = {"/api/ui/setup/file", "/api/ui/setup/start"}
 # Where the kit sends its logins, and which secrets it sends. While this machine holds any login, the page doesn't
 # change these: a person does, in a text editor. The page could otherwise point the station's tokens at a server of
 # its choosing. (Before the first token is paired there is nothing to send, so a new user sets them up here.)
-BINDINGS = ("station.api", "station.token_file", "station.air_token_file", "station.admin_env_file",
-            "station.allow_plain_http", "writer.url", "writer.api_key_env", "ui.password_file")
+BINDINGS = ("station.api", "station.allow_plain_http", "writer.url", "writer.api_key_env")
+# Which files hold the logins (and the page's own password): never changed from the page, before or after pairing.
+LOGIN_FILES = ("station.token_file", "station.air_token_file", "station.admin_env_file", "ui.password_file")
 # Folders the page reads and writes in: never moved from the page (a Stop could land in the wrong folder).
 PLACES = ("ui.episodes", "outlets.file")
 URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s@]*:[^/\s@]*@")
@@ -293,12 +294,12 @@ class State:
             if f:
                 try:
                     found.append(config.read_secret_file(config.path_of(cfg, f)))
-                except (SystemExit, OSError, UnicodeDecodeError, TypeError, ValueError):
+                except (SystemExit, OSError, UnicodeDecodeError, TypeError, ValueError, RuntimeError):
                     pass
         try:
             user, pw = config.admin_login(cfg)
             found += [pw, base64.b64encode(f"{user}:{pw}".encode()).decode()]
-        except (SystemExit, OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError):
+        except (SystemExit, OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError, RuntimeError):
             pass
         found = [x for x in found if isinstance(x, str)]
         with self.lock:                  # only ever grows: a secret since removed from the config stays hidden
@@ -1188,6 +1189,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         row = ui_setup.login(self.st.cfg, kind)
         if not row["canPair"]:
             raise ValueError(f"nothing to pair: {row['state']}")
+        dest = os.path.realpath(config.path_of(self.st.cfg, row["file"]))
+        eps = os.path.realpath(self.st.episodes)
+        if not dest.endswith(".token") or os.path.commonpath([dest, eps]) == eps:
+            raise ValueError(f"{row['key']} should name a .token file outside the episodes folder (the example's "
+                             "secrets/prep.token, say): the page pairs into nothing else")
         return action, f"Pair the {kind} token", ["pair", kind], "", True, code
 
     def _action(self, body):
@@ -1362,7 +1368,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rel, label = host.get("soul_file"), f"character note {which[5:]}"
         else:
             raise LookupError("not a file Setup edits")
-        inside = ui_setup.inside(cfg, rel)
+        inside = ui_setup.inside(cfg, rel, [self.st.password_path])
         if not inside:
             raise ValueError(f"the {label} isn't set, or isn't inside the config's folder: edit it in a text editor")
         return self._root(), inside, label, None
@@ -1376,6 +1382,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             values = list(_strings(tomllib.loads(text)))
         except tomllib.TOMLDecodeError:
             pass
+        unescaped = re.sub(r"\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})",
+                           lambda m: _char(m.group(1) or m.group(2)), text)     # TOML escapes, even in broken TOML
+        values.append(unescaped)
+
         def has_login(s):
             if URL_LOGIN.search(s) or any(x in s for x in secrets_known):
                 return True
@@ -1391,14 +1401,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                              "show or save it. Move the login to its own file and edit the config in a text editor")
 
     def _config_check(self, text):
-        """A save of the config: TOML, no login in it, and (once a config has loaded) the same login settings."""
+        """A save of the config: TOML, no login in it; once a config has loaded, the login files never move, where
+        logins go doesn't change while a login exists or a pairing runs, the working folders stay, and a new note
+        path passes the note rule."""
         ui_setup.check_toml(text)
         self._no_logins_in(text)
         if self.st.setup_only:
             return
         new = tomllib.loads(text)
         old = self.st.cfg
-        locked = ui_setup.logins_exist(old) or ui_setup.logins_exist(dict(new, _root=old["_root"], _path=old["_path"]))
+        for key in LOGIN_FILES:
+            if ui_setup.value_of(new, key) != ui_setup.value_of(old, key):
+                raise ValueError(f"{key} names a file that holds a login: the page doesn't change it. Edit it in a "
+                                 "text editor; the page picks it up")
+        cur = self.st.jobs.current
+        pairing = bool(cur and not cur.get("ended") and cur.get("action") == "pair")
+        locked = pairing or ui_setup.logins_exist(old) or \
+            ui_setup.logins_exist(dict(new, _root=old["_root"], _path=old["_path"]))
         for key in BINDINGS if locked else ():
             if ui_setup.value_of(new, key) != ui_setup.value_of(old, key):
                 raise ValueError(f"{key} says where the kit sends its logins, or which, and this machine holds a "
@@ -1409,13 +1428,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                  "editor and restart the page")
         # the writer reads these and sends them to the model: a changed one must be a note the page could edit
         probe = dict(new, _root=old["_root"], _path=old["_path"])
-        named = [((new.get("show") or {}).get("house_rules_file"), (old.get("show") or {}).get("house_rules_file"),
+        tbl = ui_setup.table
+        named = [(tbl(new, "show").get("house_rules_file"), tbl(old, "show").get("house_rules_file"),
                   "show.house_rules_file")]
-        for tag, host in (new.get("cast") or {}).items():
-            was = ((old.get("cast") or {}).get(tag) or {}).get("soul_file")
+        for tag, host in tbl(new, "cast").items():
+            was = tbl(tbl(old, "cast"), tag).get("soul_file")
             named.append((host.get("soul_file") if isinstance(host, dict) else None, was, f"cast.{tag}.soul_file"))
         for now, was, key in named:
-            if now != was and now is not None and not ui_setup.inside(probe, now):
+            if now != was and now is not None and not ui_setup.inside(probe, now, [self.st.password_path]):
                 raise ValueError(f"{key}: a note is a .md or .txt file inside the config's folder, and never a login "
                                  "file. Name another, or edit it in a text editor")
 
@@ -1442,7 +1462,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(400, "bad version")
         try:
             root, rel, label, check = self._setup_target(which)
-            if body.get("name") is not None and body.get("name") != rel:
+            if body.get("name") != rel:
                 raise editor.Conflict(f"the {label} now points at {rel}, not the file you opened: copy your text, "
                                       "reload, and look again")
             if which == "config":
@@ -1564,6 +1584,13 @@ class Server(http.server.ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+
+def _char(hexdigits):
+    try:
+        return chr(int(hexdigits, 16))
+    except (ValueError, OverflowError):
+        return ""
 
 
 def _strings(v):

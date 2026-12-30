@@ -75,6 +75,12 @@ def machine():
         return rows
 
 
+def table(d, key):
+    """D[KEY] when it is a table, else {}: a config of the wrong shape never trips the page."""
+    v = d.get(key) if isinstance(d, dict) else None
+    return v if isinstance(v, dict) else {}
+
+
 def value_of(cfg, dotted):
     return _value(cfg, dotted)
 
@@ -113,7 +119,8 @@ def config_rows(cfg):
 
 
 def login(cfg, kind):
-    """One operator token's state, from the environment or its file. The token itself is never read here."""
+    """One operator token's state, from the environment or its file. The file is read only to see that it isn't
+    blank; the token never leaves this function."""
     st = cfg.get("station") or {}
     env, key = ("SUBWAVE_AIR_TOKEN", "air_token_file") if kind == "air" else ("SUBWAVE_TOKEN", "token_file")
     row = {"kind": kind, "key": f"station.{key}", "file": st.get(key) if isinstance(st.get(key), str) else None,
@@ -129,7 +136,10 @@ def login(cfg, kind):
             except (SystemExit, OSError, ValueError, UnicodeDecodeError):
                 pass
         return dict(row, ok=bool(fallback), state=fallback or f"set {row['key']} in the config first")
-    p = config.path_of(cfg, row["file"])
+    try:
+        p = config.path_of(cfg, row["file"])
+    except RuntimeError:
+        return dict(row, state=f"can't find {row['file']}: no such home folder")
     try:
         s = os.lstat(p)
     except FileNotFoundError:
@@ -185,7 +195,7 @@ def read_report(cfg, root, which, jobs):
         rep = json.loads(raw) if len(raw) <= MAX_REPORT else None
     except (ValueError, UnicodeDecodeError):
         rep = None
-    if not _well_formed(rep) or rep.get("job") != run.get("name") or rep.get("complete") is not True:
+    if not _well_formed(rep, which) or rep.get("job") != run.get("name") or rep.get("complete") is not True:
         return None, run, "didn't finish its report: see its output"
     if rep.get("fingerprint") != config.fingerprint(cfg):
         return None, run, "the config changed since: run it again"
@@ -193,11 +203,18 @@ def read_report(cfg, root, which, jobs):
     return rep, run, None
 
 
-def _well_formed(rep):
-    """A report the page can read without tripping: the fields it uses have the types it expects."""
-    if not isinstance(rep, dict) or not isinstance(rep.get("rows"), list):
+def _well_formed(rep, which):
+    """A report the page can read without tripping: the fields it uses have the types it expects, and every row an
+    air check always makes is there."""
+    if not isinstance(rep, dict) or not isinstance(rep.get("rows"), list) or not rep["rows"]:
         return False
-    if not all(isinstance(r, dict) for r in rep["rows"]):
+    if not all(isinstance(r, dict) and isinstance(r.get("ok"), bool) for r in rep["rows"]):
+        return False
+    if which == "aircheck":
+        keys = [r.get("key") for r in rep["rows"]]
+        if not all(isinstance(k, str) for k in keys) or not {k for k, _, _ in STATION_ROWS[:5]} <= set(keys):
+            return False
+    elif not isinstance(rep.get("hosts"), dict):
         return False
     if "hosts" in rep and not (isinstance(rep["hosts"], dict) and all(isinstance(h, dict) for h in rep["hosts"].values())):
         return False
@@ -248,7 +265,7 @@ EDITABLE_NOTES = (".md", ".txt")
 NOT_NOTES = ("ui-jobs", "check-voices", "secrets")
 
 
-def inside(cfg, rel):
+def inside(cfg, rel, also=()):
     """REL from the config as a note or rules file the page may edit: inside the config's folder, a .md or .txt file,
     not in the kit's working folders and not one of the login files. Else None."""
     if not isinstance(rel, str) or not rel:
@@ -266,7 +283,15 @@ def inside(cfg, rel):
     if not norm.lower().endswith(EDITABLE_NOTES) or Path(norm).parts[0] in NOT_NOTES:
         return None
     target = os.path.join(root, norm)
-    for f in protected(cfg):
+    real_root = os.path.realpath(root)
+    if os.path.commonpath([os.path.realpath(target), real_root]) != real_root:
+        return None                      # through a link to somewhere outside
+    walked = root
+    for part in Path(norm).parts:        # no linked folder (or file) on the way, wherever it points
+        walked = os.path.join(walked, part)
+        if os.path.islink(walked):
+            return None
+    for f in protected(cfg) + [str(x) for x in also if x]:
         if os.path.realpath(f) == os.path.realpath(target) or _same_file(f, target):
             return None
     return norm
@@ -348,12 +373,12 @@ def logins_exist(cfg):
     writer's key, or a token or admin login file the config names. While none does, the page may still say where
     logins go; once one does, a person changes that in a text editor."""
     names = ["SUBWAVE_TOKEN", "SUBWAVE_AIR_TOKEN", "SUBWAVE_ADMIN_PASS"]
-    key_env = (cfg.get("writer") or {}).get("api_key_env")
+    key_env = table(cfg, "writer").get("api_key_env")
     if isinstance(key_env, str) and key_env:
         names.append(key_env)
     if any(os.environ.get(n) for n in names):
         return True
-    st = cfg.get("station") or {}
+    st = table(cfg, "station")
     for k in ("token_file", "air_token_file", "admin_env_file"):
         f = st.get(k)
         if isinstance(f, str) and f:
@@ -383,7 +408,8 @@ def gather(cfg, root, jobs, problem=None, setup_only=False):
     ready.append(all(r["ok"] for r in out["logins"]))
     out["hosts"] = hosts(cfg, root, check)
     out["said"] = (check or {}).get("said") if isinstance((check or {}).get("said"), dict) else None
-    ready.append(bool(out["hosts"]) and all(h["noteOk"] and h["voiceOk"] for h in out["hosts"]))
+    ready.append(bool(out["hosts"]) and bool(check) and not check.get("failed")
+                 and all(h["noteOk"] and h["voiceOk"] for h in out["hosts"]))
     out["station"] = station_rows(air)
     ready.append(bool(air) and not air.get("failed"))
     out["checks"] = {"check": _run_out(check_run, check, check_why), "aircheck": _run_out(air_run, air, air_why)}

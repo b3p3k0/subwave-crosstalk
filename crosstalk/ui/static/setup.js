@@ -158,8 +158,9 @@ function stepStation(g) {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
   }
-  const mark = !air || !air.reported ? badge("not checked", "") : problems ? badge(problems === 1 ? "1 problem" : `${problems} problems`, "danger")
-    : badge("checked", "solid");
+  const mark = !air || !air.reported ? badge("not checked", "")
+    : problems ? badge(problems === 1 ? "1 problem" : `${problems} problems`, "danger")
+    : air.failed ? badge("failed", "danger") : badge("checked", "solid");
   const [s, body] = card("5 · Station setup", "in the station's admin · checked by air check where it can be", [link], mark);
   body.appendChild(table(["What", "How the page knows", ""], g.station.map((r) => {
     const what = r.problem ? [el("div", "", r.what), el("div", "note-text", r.problem)] : r.what;

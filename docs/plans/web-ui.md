@@ -295,16 +295,18 @@ characters are not redacted.
 
 Built as drawn, with these rules from the first review:
 
-- **Where logins go is not the page's to change while there is a login to send.** While this machine holds any login
-  the kit would send (a token or admin login in the environment, the writer's key, or a token or admin file the config
-  names), a save from the page that changes `station.api`, `station.token_file`, `station.air_token_file`,
-  `station.admin_env_file`, `station.allow_plain_http`, `writer.url`, `writer.api_key_env` or `ui.password_file` is
-  refused; a person changes those in a text editor and the page reads the file again. Before the first token is paired
-  there is nothing to send, so a new user sets them up on the page. `ui.episodes` and `outlets.file` are never moved
-  from the page. A config holding a login (a `user:password@` URL, or a known secret, also behind TOML escapes) is
-  neither shown nor saved. Notes and house rules are `.md` or `.txt` inside the config's folder, never the config
-  itself or a login file (by path, link or hard link), never under `ui-jobs/`, `check-voices/` or `secrets/`; a
-  config save that names a new note path is held to the same rule, since the writer sends notes to the model.
+- **The page never changes which files hold the logins**: `station.token_file`, `station.air_token_file`,
+  `station.admin_env_file` and `ui.password_file` are edited in a text editor, before pairing as after. **Where logins
+  go** (`station.api`, `station.allow_plain_http`, `writer.url`, `writer.api_key_env`) can be set on the page only while
+  this machine holds no login the kit would send (none in the environment, no writer key, no token or admin file) and
+  no pairing is running; a new user sets them up before pairing, and after that a person changes them in a text editor.
+  The page pairs only into a `.token` file outside the episodes folder. `ui.episodes` and `outlets.file` are never moved
+  from the page. A config holding a login (a `user:password@` URL, or a known secret, also behind TOML escapes, even in
+  a config that doesn't parse) is neither shown nor saved. Notes and house rules are `.md` or `.txt` inside the config's
+  folder, reached through no link, never the config itself or a login file or the page's password (by path, link or
+  hard link), never under `ui-jobs/`, `check-voices/` or `secrets/`; a config save that names a new note path is held to
+  the same rule, since the writer sends notes to the model. A save names the file it opened; a note remapped meanwhile
+  is a conflict.
 - **The config is read again when its file changes.** A config that doesn't load leaves the last good one in use, with
   the problem on Setup. A reload that names a different page password file stays a problem until the page restarts.
 - **What only the station knows comes from reports.** `check --report` and `air check --report` write private JSON

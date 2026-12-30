@@ -39,11 +39,12 @@ def main(argv=None):
     http.register_secret(code)        # a station error that echoes the code never shows it
     name = a.name or f"crosstalk-{a.kind}"
     res = http.call_json("POST", cfg["station"]["api"].rstrip("/") + "/pair", {"code": code, "name": name}, timeout=20)
-    token = (res or {}).get("token")
-    if not token:
+    token = res.get("token") if isinstance(res, dict) else None
+    if not isinstance(token, str) or not token:
         raise SystemExit("the station answered without a token")
     http.register_secret(token)
-    scopes = sorted(http.redact(s) for s in res.get("scopes") or [] if isinstance(s, str))
+    raw = res.get("scopes")
+    scopes = sorted(http.redact(s) for s in raw if isinstance(s, str)) if isinstance(raw, list) else []
     want = ["admin"] if a.kind == "prep" else ["air", "read"]
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

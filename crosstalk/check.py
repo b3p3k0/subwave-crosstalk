@@ -51,7 +51,7 @@ def main(argv=None):
         from .subwave import Subwave
         station = Subwave(cfg)
         h = station.health()
-        rows.append(("station API", f"ok ({http.redact(json.dumps(h))[:60]})"))
+        rows.append(("station API", f"ok ({json.dumps(_redacted(h), ensure_ascii=False)[:60]})"))
     except SystemExit as e:
         rows.append(("station login", f"FAIL: {http.redact(e)}"))
     except Exception as e:

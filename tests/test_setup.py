@@ -122,11 +122,11 @@ def test_a_config_that_doesnt_load_is_fixed_on_setup(bare):
     assert g["setupOnly"] and g["configExists"] and g["configProblem"]
     code, f = b.get("/api/ui/setup/file?file=config")
     assert code == 200 and f["text"].startswith("[station")
-    code, out = b.post("/api/ui/setup/file", {"file": "config", "text": "[station\n", "version": f["version"]})
+    code, out = b.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": "[station\n", "version": f["version"]})
     assert code == 400 and "TOML" in out["error"]
     assert b.path.read_text().startswith("[station\nbroken")          # a save that isn't TOML is refused
     good = (KIT / "crosstalk.example.toml").read_text()
-    code, out = b.post("/api/ui/setup/file", {"file": "config", "text": good, "version": f["version"]})
+    code, out = b.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": good, "version": f["version"]})
     assert code == 200 and out["problem"] is None
     assert not b.get("/api/ui/setup")[1]["setupOnly"]
 
@@ -159,7 +159,7 @@ def test_no_config_main_starts_with_setup_only(tmp_path):
 def test_config_save_that_doesnt_load_keeps_the_last_good_one(desk):
     f = desk.get("/api/ui/setup/file?file=config")[1]
     broken = f["text"].replace('anchor = "ANCHOR"', 'anchor = "NOBODY"')
-    code, out = desk.post("/api/ui/setup/file", {"file": "config", "text": broken, "version": f["version"]})
+    code, out = desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": broken, "version": f["version"]})
     assert code == 200 and "NOBODY" in out["problem"]
     g = desk.get("/api/ui/setup")[1]
     assert "NOBODY" in g["configProblem"] and not g["setupOnly"]
@@ -173,7 +173,7 @@ def test_config_save_keeps_comments_and_mode(desk):
     p.chmod(0o600)
     f = desk.get("/api/ui/setup/file?file=config")[1]
     text = f["text"].replace('name = "Crosstalk"', 'name = "Crosstalk Live"')
-    code, out = desk.post("/api/ui/setup/file", {"file": "config", "text": text, "version": f["version"]})
+    code, out = desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": text, "version": f["version"]})
     assert code == 200, out
     assert p.read_text().startswith("# my note about the station\n")
     assert oct(p.stat().st_mode & 0o777) == "0o600"
@@ -183,7 +183,7 @@ def test_config_save_keeps_comments_and_mode(desk):
 def test_config_save_refused_when_it_changed_underneath(desk):
     f = desk.get("/api/ui/setup/file?file=config")[1]
     touch_config(desk, 'name = "Test FM"', 'name = "Test FM 2"')
-    code, out = desk.post("/api/ui/setup/file", {"file": "config", "text": f["text"], "version": f["version"]})
+    code, out = desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": f["text"], "version": f["version"]})
     assert code == 409 and "changed" in out["error"]
 
 
@@ -204,7 +204,8 @@ def test_config_rows_hide_a_login_in_a_url(desk):
 def test_character_note_edit(desk):
     code, f = desk.get("/api/ui/setup/file?file=note:ANCHOR")
     assert code == 200 and f["text"].startswith("The anchor") and f["name"] == "cast/a.md"
-    code, out = desk.post("/api/ui/setup/file", {"file": "note:ANCHOR", "text": "Calmer.\n", "version": f["version"]})
+    code, out = desk.post("/api/ui/setup/file", {"file": "note:ANCHOR", "name": f["name"], "text": "Calmer.\n",
+                                                 "version": f["version"]})
     assert code == 200, out
     assert (desk.cfg["_root"] / "cast" / "a.md").read_text() == "Calmer.\n"
     assert desk.get("/api/ui/setup/file?file=note:NOBODY")[0] == 404
@@ -452,11 +453,11 @@ def test_page_never_changes_where_logins_go(desk):
                      ('password_file = "ui-password"', 'password_file = "other"'),
                      ('[station]\n', '[station]\nallow_plain_http = true\n')):
         assert old in f["text"], old
-        code, out = desk.post("/api/ui/setup/file", {"file": "config", "text": f["text"].replace(old, new, 1),
+        code, out = desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": f["text"].replace(old, new, 1),
                                                      "version": f["version"]})
         assert code == 400 and "text editor" in out["error"], (old, out)
     ok = f["text"].replace('name = "Crosstalk"', 'name = "Crosstalk 2"')
-    assert desk.post("/api/ui/setup/file", {"file": "config", "text": ok, "version": f["version"]})[0] == 200
+    assert desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": ok, "version": f["version"]})[0] == 200
 
 
 def test_config_with_a_login_in_it_is_not_shown(desk):
@@ -473,7 +474,7 @@ def test_config_save_with_a_login_is_refused(bare):
     b = bare("[station\n")
     text = (KIT / "crosstalk.example.toml").read_text().replace("http://127.0.0.1", "http://u:pw12345@127.0.0.1", 1)
     f = b.get("/api/ui/setup/file?file=config")[1]
-    code, out = b.post("/api/ui/setup/file", {"file": "config", "text": text, "version": f["version"]})
+    code, out = b.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": text, "version": f["version"]})
     assert code == 400 and "login" in out["error"]
 
 
@@ -558,7 +559,8 @@ def test_a_new_note_respects_the_umask(desk, tmp_path):
     touch_config(desk, 'soul_file = "cast/a.md"', 'soul_file = "cast/new.md"')
     old = os.umask(0o077)
     try:
-        code, out = desk.post("/api/ui/setup/file", {"file": "note:ANCHOR", "text": "New.\n", "version": None})
+        code, out = desk.post("/api/ui/setup/file", {"file": "note:ANCHOR", "name": "cast/new.md", "text": "New.\n",
+                                                     "version": None})
     finally:
         os.umask(old)
     assert code == 200, out
@@ -569,7 +571,7 @@ def test_a_repaired_config_naming_another_password_stays_in_setup(bare):
     b = bare("[station\n")
     text = (KIT / "crosstalk.example.toml").read_text() + '\n[ui]\npassword_file = "elsewhere-password"\n'
     f = b.get("/api/ui/setup/file?file=config")[1]
-    code, out = b.post("/api/ui/setup/file", {"file": "config", "text": text, "version": f["version"]})
+    code, out = b.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": text, "version": f["version"]})
     assert code == 200 and "restart" in out["problem"]
     g = b.get("/api/ui/setup")[1]
     assert g["setupOnly"] and "restart" in g["configProblem"]
@@ -592,7 +594,7 @@ def test_a_new_user_sets_where_logins_go_until_the_first_is_paired(bare, tmp_pat
     f = b.get("/api/ui/setup/file?file=config")[1]
     mine = f["text"].replace("http://127.0.0.1:7700/api", "http://127.0.0.1:7711/api", 1)
     assert mine != f["text"]
-    code, out = b.post("/api/ui/setup/file", {"file": "config", "text": mine, "version": f["version"]})
+    code, out = b.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": mine, "version": f["version"]})
     assert code == 200, out
     cfg = config.load(b.path)
     tok = config.path_of(cfg, cfg["station"]["token_file"])
@@ -601,7 +603,7 @@ def test_a_new_user_sets_where_logins_go_until_the_first_is_paired(bare, tmp_pat
     tok.chmod(0o600)
     f = b.get("/api/ui/setup/file?file=config")[1]
     again = f["text"].replace("http://127.0.0.1:7711/api", "http://127.0.0.1:7722/api", 1)
-    code, out = b.post("/api/ui/setup/file", {"file": "config", "text": again, "version": f["version"]})
+    code, out = b.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": again, "version": f["version"]})
     assert code == 400 and "holds a login" in out["error"]
 
 
@@ -614,7 +616,7 @@ def test_start_from_the_example_only_before_a_config_loads(desk):
 def test_page_never_moves_the_folders_it_works_in(desk):
     f = desk.get("/api/ui/setup/file?file=config")[1]
     text = f["text"].replace('episodes = "episodes"', 'episodes = "elsewhere"')
-    code, out = desk.post("/api/ui/setup/file", {"file": "config", "text": text, "version": f["version"]})
+    code, out = desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": text, "version": f["version"]})
     assert code == 400 and "ui.episodes" in out["error"]
 
 
@@ -622,10 +624,10 @@ def test_page_never_moves_the_folders_it_works_in(desk):
 def test_a_config_save_never_points_a_note_at_a_secret(desk, where):
     f = desk.get("/api/ui/setup/file?file=config")[1]
     text = f["text"].replace('soul_file = "cast/a.md"', f'soul_file = "{where}"')
-    code, out = desk.post("/api/ui/setup/file", {"file": "config", "text": text, "version": f["version"]})
+    code, out = desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": text, "version": f["version"]})
     assert code == 400 and "soul_file" in out["error"]
     ok = f["text"].replace('soul_file = "cast/a.md"', 'soul_file = "cast/b.md"')
-    assert desk.post("/api/ui/setup/file", {"file": "config", "text": ok, "version": f["version"]})[0] == 200
+    assert desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": ok, "version": f["version"]})[0] == 200
 
 
 def test_the_config_and_hard_links_to_logins_are_never_notes(tmp_path):
@@ -703,3 +705,112 @@ def test_a_note_under_an_unknown_home_never_breaks_the_page(desk):
     touch_config(desk, 'soul_file = "cast/a.md"', 'soul_file = "~nosuchuser_xyz/a.md"')
     assert desk.get("/api/ui/session")[0] == 200
     assert desk.get("/api/ui/setup")[0] == 200
+
+
+# ---- the review's findings (second confirm pass)
+
+def test_login_files_never_move_from_the_page_even_before_pairing(bare):
+    b = bare()
+    b.post("/api/ui/setup/start", {})
+    f = b.get("/api/ui/setup/file?file=config")[1]
+    text = f["text"].replace('token_file = "secrets/prep.token"', 'token_file = "notes/prep.token"', 1)
+    assert text != f["text"]
+    code, out = b.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": text,
+                                              "version": f["version"]})
+    assert code == 400 and "holds a login" in out["error"]
+
+
+def test_where_logins_go_is_locked_while_a_pairing_runs(bare):
+    b = bare()
+    b.post("/api/ui/setup/start", {})
+    f = b.get("/api/ui/setup/file?file=config")[1]
+    text = f["text"].replace("http://127.0.0.1:7700/api", "http://127.0.0.1:7711/api", 1)
+    b.st.jobs.current = {"action": "pair", "ended": None, "label": "Pair the air token"}
+    try:
+        code, out = b.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": text,
+                                                  "version": f["version"]})
+    finally:
+        b.st.jobs.current = None
+    assert code == 400 and "station.api" in out["error"]
+
+
+@pytest.mark.parametrize("dest", ["air.tok", "episodes/air.token"])
+def test_the_page_pairs_only_into_a_token_file_outside_the_episodes(desk, dest):
+    touch_config(desk, 'air_token_file = "token"', f'air_token_file = "{dest}"')
+    code, out = desk.post("/api/ui/action", {"action": "pair", "kind": "air", "code": "123456"})
+    assert code == 400 and ".token" in out["error"]
+    assert desk.station.paired == []
+
+
+def test_a_save_must_name_the_file_it_opened(desk, tmp_path):
+    (tmp_path / "cast" / "a2.md").write_text((tmp_path / "cast" / "a.md").read_text())   # same contents
+    f = desk.get("/api/ui/setup/file?file=note:ANCHOR")[1]
+    touch_config(desk, 'soul_file = "cast/a.md"', 'soul_file = "cast/a2.md"')
+    for name in (f["name"], None):
+        body = {"file": "note:ANCHOR", "text": "mine\n", "version": f["version"]}
+        if name:
+            body["name"] = name
+        assert desk.post("/api/ui/setup/file", body)[0] == 409
+    assert (tmp_path / "cast" / "a2.md").read_text().startswith("The anchor")
+
+
+def test_pairing_survives_an_odd_scopes_answer(desk):
+    touch_config(desk, 'air_token_file = "token"', 'air_token_file = "air.token"')
+    desk.station.pair_scopes = "air"
+    job = desk.run({"action": "pair", "kind": "air", "code": "123456"})
+    assert job["code"] == 0, job["output"]
+    assert (desk.cfg["_root"] / "air.token").is_file()
+
+
+def test_a_paired_prep_token_works_for_the_checks(desk):
+    touch_config(desk, '\ntoken_file = "token"\n', '\ntoken_file = "prep.token"\n')
+    desk.station.pair_scopes = ["admin"]
+    assert desk.run({"action": "pair", "kind": "prep", "code": "123456"})["code"] == 0
+    job = desk.run({"action": "selfcheck"})
+    assert job["code"] == 0, job["output"]
+
+
+def test_a_config_save_of_the_wrong_shape_is_saved_with_its_problem(desk):
+    f = desk.get("/api/ui/setup/file?file=config")[1]
+    text = "show = 3\n" + f["text"].replace("[show]\n", "[show_old]\n", 1)
+    code, out = desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": text,
+                                                 "version": f["version"]})
+    assert code == 200 and "[show] must be a table" in out["problem"]
+
+
+def test_a_login_file_under_an_unknown_home_keeps_setup_open(desk):
+    touch_config(desk, 'air_token_file = "token"', 'air_token_file = "~nosuchuser_xyz/air.token"')
+    g = desk.get("/api/ui/setup")
+    assert g[0] == 200 and "no such home" in g[1]["logins"][1]["state"]
+    assert desk.get("/api/ui/setup/file?file=config")[0] == 200
+
+
+def test_a_note_path_through_a_link_is_refused_in_a_config_save(desk, tmp_path):
+    (tmp_path / "outside.md").write_text("x")
+    os.symlink(tmp_path / "outside.md", tmp_path / "cast" / "link.md")
+    f = desk.get("/api/ui/setup/file?file=config")[1]
+    text = f["text"].replace('soul_file = "cast/a.md"', 'soul_file = "cast/link.md"')
+    code, out = desk.post("/api/ui/setup/file", {"file": "config", "name": "crosstalk.toml", "text": text,
+                                                 "version": f["version"]})
+    assert code == 400 and "soul_file" in out["error"]
+
+
+def test_the_pages_own_password_file_is_never_a_note(tmp_path):
+    cfg = {"_root": tmp_path, "_path": tmp_path / "crosstalk.toml"}
+    (tmp_path / "pw.md").write_text("hash")
+    assert ui_setup.inside(cfg, "pw.md", [tmp_path / "pw.md"]) is None
+
+
+def test_a_report_row_of_the_wrong_type_never_breaks_setup(desk, tmp_path):
+    desk.run({"action": "aircheck"})
+    rep = tmp_path / "ui-jobs" / "setup-air-check.json"
+    body = json.loads(rep.read_text())
+    body["rows"][0]["key"] = [1]
+    rep.write_text(json.dumps(body))
+    code, g = desk.get("/api/ui/setup")
+    assert code == 200 and not g["checks"]["aircheck"]["reported"]
+
+
+def test_escaped_logins_are_found_in_a_config_that_doesnt_parse(bare):
+    b = bare('[station\napi = "http://u:p\\u0040127.0.0.1"\n')
+    assert b.get("/api/ui/setup/file?file=config")[0] == 409
