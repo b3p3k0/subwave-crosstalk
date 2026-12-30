@@ -20,6 +20,7 @@ editing rewrites the file, so comments other than its header are not kept.
 import argparse
 import datetime as dt
 import fcntl
+import functools
 import os
 import re
 import stat
@@ -34,7 +35,8 @@ DOMAIN = re.compile(r"(\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,
 # A run of letters, digits and hyphens with dots inside, starting at a token boundary (so each run is scanned once).
 TOKEN = re.compile(r"(?<![A-Za-z0-9_@-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.ASCII)
 SCHEME = re.compile(r"https?://", re.ASCII | re.IGNORECASE)
-URLS = re.compile(r"https?://\S+", re.ASCII | re.IGNORECASE)
+URLS = re.compile(r"https?://[^\s<>()\[\]]+", re.ASCII | re.IGNORECASE)
+URL_HOST = re.compile(r"https?://(?:[^\s/@<>()\[\]]*@)?([A-Za-z0-9.-]+)", re.ASCII | re.IGNORECASE)
 MAX_FIELD = 200
 MAX_ENTRIES = 500
 MAX_FILE = 1024 * 1024
@@ -104,9 +106,10 @@ def _read_file(p):
         return None
     except OSError as e:
         raise OutletError(f"{p.name} can't be opened: {'it is a link' if p.is_symlink() else e.strerror or e}")
+    if not stat.S_ISREG(os.fstat(fd).st_mode):          # before fdopen: a folder there must not leak the descriptor
+        os.close(fd)
+        raise OutletError(f"{p.name} is not a plain file")
     with os.fdopen(fd, "rb") as fh:
-        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
-            raise OutletError(f"{p.name} is not a plain file")
         raw = fh.read(MAX_FILE + 1)
     if len(raw) > MAX_FILE:
         raise OutletError(f"{p.name} is bigger than {MAX_FILE // 1024} KB")
@@ -133,7 +136,7 @@ def read(path):
     out["preferred_only"] = only
     owner = {}
     for kind in ("preferred", "banned"):
-        items = raw.get(kind) or []
+        items = raw.get(kind, [])
         if not isinstance(items, list):
             raise OutletError(f"{p.name}: {kind} must be a list of [[{kind}]] entries")
         if len(items) > MAX_ENTRIES:
@@ -144,14 +147,14 @@ def read(path):
             if not isinstance(item, dict) or "address" not in item:
                 raise OutletError(f"{p.name}: every {kind} entry needs an address")
             a = address_of(item["address"])
+            entry = {"address": a, "name": _clean(item.get("name"), "the name"), "why": _clean(item.get("why"), "the reason")}
             key = a.lower()
             if key in owner:
                 if owner[key] != kind:
                     raise OutletError(f"{p.name}: {a} is on both lists; keep it on one")
                 continue
             owner[key] = kind
-            out[kind].append({"address": a, "name": _clean(item.get("name"), "the name"),
-                              "why": _clean(item.get("why"), "the reason")})
+            out[kind].append(entry)
     return out
 
 
@@ -297,17 +300,24 @@ def strip_brackets(text):
     return "".join(out + held)
 
 
+def _host(token):
+    h = token.lower().strip(".-")
+    labels = h.split(".")
+    if len(labels) < 2 or not all(labels) or not re.fullmatch(r"[a-z]{2,24}", labels[-1]):
+        return None
+    return h[4:] if h.startswith("www.") else h
+
+
 def hosts_in(piece):
-    """Every web address a source names, in order: in its links and in its text (Congress.gov, (county.gov))."""
-    out = []
-    for m in TOKEN.finditer(piece):
-        h = m.group(0).lower().strip(".-")
-        labels = h.split(".")
-        if len(labels) < 2 or not re.fullmatch(r"[a-z]{2,24}", labels[-1]) or not all(labels):
-            continue
-        if h.startswith("www."):
-            h = h[4:]
-        if h not in out:
+    """Every web address a source names, in order: the host of each link first, then bare addresses in the text
+    outside links (Congress.gov, (county.gov)). A link's path, query or fragment is never read as an address."""
+    out, seen = [], set()
+    found = [m.group(1) for m in URL_HOST.finditer(piece)]
+    found += [m.group(0) for m in TOKEN.finditer(URLS.sub(" ", piece))]
+    for token in found:
+        h = _host(token)
+        if h and h not in seen:
+            seen.add(h)
             out.append(h)
     return out
 
@@ -321,20 +331,26 @@ def key_of(piece):
     return " ".join(name.split())[:80] or piece[:80]
 
 
+@functools.lru_cache(maxsize=2048)
 def _name_pattern(name):
     return re.compile(r"(?<!\w)" + r"\s+".join(re.escape(w) for w in name.split()) + r"(?!\w)", re.IGNORECASE)
 
 
-def matches(entry_address, piece):
-    a = entry_address.lower()
+def _hit(address, hosts, text):
+    a = address.lower()
     if is_domain(a):
         bare = a[2:] if a.startswith("*.") else a
-        return any(h == bare or (a.startswith("*.") and h.endswith("." + bare)) for h in hosts_in(piece))
-    return _name_pattern(entry_address).search(URLS.sub(" ", piece)) is not None
+        return bare in hosts or (a.startswith("*.") and any(h.endswith("." + bare) for h in hosts))
+    return _name_pattern(address).search(text) is not None
+
+
+def matches(entry_address, piece):
+    return _hit(entry_address, set(hosts_in(piece)), URLS.sub(" ", piece))
 
 
 def match_list(entries, piece):
-    return [e for e in entries if matches(e["address"], piece)]
+    hosts, text = set(hosts_in(piece)), URLS.sub(" ", piece)      # read the source once, whatever the list's length
+    return [e for e in entries if _hit(e["address"], hosts, text)]
 
 
 # ---------------------------------------------------------------- facts and their sources
@@ -356,7 +372,7 @@ def sheet_facts(text):
     i = 0
     while i < len(lines) - 1:
         line = lines[i]
-        if not line.strip().startswith("|") or not re.match(r"^\s*(?:\|\s*)?:?-{2,}", lines[i + 1]):
+        if "|" not in line or not re.match(r"^\s*(?:\|\s*)?:?-{2,}:?\s*\|", lines[i + 1]):
             i += 1
             continue
         head = [re.sub(r"[*`]", "", c).strip().lower() for c in _cells(line)]
@@ -367,7 +383,7 @@ def sheet_facts(text):
         except (ValueError, StopIteration):
             continue
         cf = next((k for k, h in enumerate(head) if h in ("fact", "facts", "claim")), None)
-        while i < len(lines) and lines[i].strip().startswith("|"):
+        while i < len(lines) and "|" in lines[i] and lines[i].strip():
             cells = _cells(lines[i])
             i += 1
             fid = re.sub(r"[*`]", "", cells[ci]).strip() if ci < len(cells) else ""
@@ -402,15 +418,35 @@ def episode_facts(ep):
         raise OutletError(f"{ep.name or ep}: no such episode folder")
     out, seen, problems = [], set(), []
     got = episodes.read_text(ep, "FACTS.md")
+    if got is None and (os.path.lexists(ep / "FACTS.md")):
+        problems.append("FACTS.md is there but can't be read (a link, not a plain file, or no permission)")
     if got and got[1]:
         problems.append("FACTS.md is too big to read whole")
+    plans_dir = ep / "plans"
+    try:
+        plan_files = [n for n in os.listdir(plans_dir) if episodes.PLAN_NAME.fullmatch(n)] \
+            if plans_dir.is_dir() and not plans_dir.is_symlink() else []
+    except OSError as e:
+        plan_files = []
+        problems.append(f"plans/ can't be listed: {e.strerror or e}")
+    if plans_dir.is_symlink():
+        problems.append("plans/ is a link: not reading through it")
+    if len(plan_files) > episodes.MAX_FILES:
+        problems.append(f"more than {episodes.MAX_FILES} plans: only the first {episodes.MAX_FILES} were checked")
     for fid, fact, src in sheet_facts(got[0] if got else ""):
         if fid not in seen:
             seen.add(fid)
             out.append({"id": fid, "fact": fact, "sources": split_sources(src), "from": "FACTS.md"})
+    listed = {name for _, name in episodes.listing(ep, "plans", episodes.PLAN_NAME)}
+    if len(plan_files) <= episodes.MAX_FILES:
+        for name in sorted(set(plan_files) - listed):              # there, but a link or not a plain file
+            problems.append(f"plans/{name} can't be read (a link or not a plain file)")
     for m, name in episodes.listing(ep, "plans", episodes.PLAN_NAME):
         try:
             plan = episodes.read_json(ep, f"plans/{name}")
+            if plan is None:
+                problems.append(f"plans/{name} can't be read")
+                continue
         except ValueError as e:
             problems.append(f"plans/{name} can't be read: {e}")
             continue
@@ -454,7 +490,8 @@ def check(ep, lists):
     with episodes.budget(CHECK_BYTES) as left:
         facts, problems = episode_facts(ep)
     if left[1]:
-        problems.append(f"the episode's files are bigger than the check reads ({CHECK_BYTES // (1024 * 1024)} MB)")
+        problems.append(f"some of the episode's files were too big to read whole ({episodes.MAX_TEXT // 1024} KB a file, "
+                        f"{CHECK_BYTES // (1024 * 1024)} MB in all)")
     return check_facts(facts, lists), problems
 
 
@@ -501,7 +538,8 @@ def seen(root, lists, today, days=14, aired=None):
                                              "others": sorted({k for k in keys if k.lower() != key.lower()})[:8],
                                              "usedIn": used, "aired": went})
     if left[1]:
-        problems.append(f"recent research is bigger than the page reads ({SEEN_BYTES // (1024 * 1024)} MB): some is left out")
+        problems.append(f"some research files were too big to read whole ({episodes.MAX_TEXT // 1024} KB a file, "
+                        f"{SEEN_BYTES // (1024 * 1024)} MB in all): some is left out")
     rows = sorted(out.values(), key=lambda r: (-r["count"], r["address"].lower()))
     return rows[:200], problems[:20]
 

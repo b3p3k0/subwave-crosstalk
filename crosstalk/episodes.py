@@ -175,6 +175,18 @@ MAX_NOTE_SHOWN = 4000
 _budget = contextvars.ContextVar("tab_budget", default=None)
 
 
+def charge(n):
+    """Count N bytes read elsewhere against the current budget. False when it is already spent (don't read)."""
+    left = _budget.get()
+    if left is None:
+        return True
+    if left[0] <= 0:
+        left[1] = True
+        return False
+    left[0] -= n
+    return True
+
+
 @contextlib.contextmanager
 def budget(n):
     """Reads inside share N bytes; the yielded [left, cut] says afterwards whether anything was cut off."""

@@ -782,17 +782,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = outlets.path_of(self.st.cfg)
         out = {"file": path.name, "error": None}
         try:
+            out["timezone"] = air.air_cfg(self.st.cfg)["tz"].key
+        except SystemExit:
+            out["timezone"] = None
+        try:
             lists = lists or outlets.read(path)
         except outlets.OutletError as e:
             return dict(out, error=self._plain(e), preferredOnly=False, preferred=[], banned=[], seen=[])
         out.update(preferredOnly=lists["preferred_only"], preferred=lists["preferred"], banned=lists["banned"])
-        out["seenDays"] = SEEN_DAYS
+        out["seenDays"], out["seenAhead"] = SEEN_DAYS, outlets.SEEN_AHEAD
         try:
             ac = air.air_cfg(self.st.cfg)
-            out["timezone"] = ac["tz"].key
             today = dt.datetime.now(ac["tz"]).date()
 
             def aired(ep):
+                # The air folder's files count against Seen's read budget too; once it is spent, "can't tell".
+                if not episodes.charge(air_bytes(ep)):
+                    return None
                 _, rows, err = self._air_read(ep, ac)
                 return None if err else {r["part"]: r["state"] for r in rows or []}     # None: can't tell
             out["seen"], problems = outlets.seen(self.st.episodes, lists, today, SEEN_DAYS, aired)
@@ -814,9 +820,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = outlets.path_of(self.st.cfg)
         try:
             if op == "prefer":
-                lists = outlets.prefer(path, body.get("address"), body.get("name") or "", body.get("why") or "")
+                lists = outlets.prefer(path, body.get("address"), body.get("name"), body.get("why"))
             elif op == "ban":
-                lists = outlets.ban(path, body.get("address"), body.get("why") or "")
+                lists = outlets.ban(path, body.get("address"), body.get("why"))
             elif op == "remove":
                 lists = outlets.remove(path, body.get("address"))
             elif op == "only":
@@ -899,6 +905,20 @@ def to_json(body):
         return json.dumps(json.loads(json.dumps(body), parse_constant=lambda _: None), allow_nan=False).encode()
     except (ValueError, RecursionError):
         return json.dumps({"error": "this answer can't be sent as JSON"}).encode()
+
+
+def air_bytes(ep):
+    """The size of what episode_status reads in EP/air, from the folder listing (nothing opened)."""
+    total = 0
+    d = Path(ep) / "air"
+    if d.is_symlink() or not d.is_dir():
+        return 0
+    for name in ("jingles.json", "pressed.json", "run.lock", "air.log"):
+        try:
+            total += os.lstat(d / name).st_size
+        except OSError:
+            pass
+    return total
 
 
 def plain_values(d, keys=None):

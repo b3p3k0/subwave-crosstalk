@@ -67,7 +67,7 @@ Start about a day before air. Any earlier and the news has too much time to chan
 
 3. Make a `plans/partN.json` for each part using the format in `docs/REFERENCE.md#plans` (example: `examples/episode/plans/part1.json`). Keep each part to about a dozen facts at most. If there's a debate, give each guest the strongest case you can make for their side.
 
-4. Count the independent sources for every fact you've used and fix the plans where the sourcing falls short. Then run `python3 -m crosstalk outlets check episodes/DATE` and fix every fact it marks (a banned outlet, no source at all, or no preferred one when Preferred only is on) before you write. An incomplete check (a plan it can't read, a sheet too big) is not a pass: fix that too.
+4. Count the independent sources for every fact you've used and fix the plans where the sourcing falls short. Then run `python3 -m crosstalk outlets check episodes/DATE` and fix every fact it marks (a banned outlet, no source at all, more sources than it checks, or no preferred one when Preferred only is on) before you write. An incomplete check (a plan it can't read, a sheet too big) is not a pass: fix that too.
 
 5. Draft each part with `python3 -m crosstalk write episodes/DATE/plans/partN.json episodes/DATE/writing --seed S`. Try two or three seeds per part.
 

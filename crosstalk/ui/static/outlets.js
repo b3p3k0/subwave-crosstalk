@@ -76,7 +76,7 @@ function render(d) {
 }
 
 function renderSeen(d) {
-  text("seenSub", `outlets cited in the last ${d.seenDays || 14} days that are on neither list`);
+  text("seenSub", `outlets cited in episodes from the last ${d.seenDays || 14} days and the next ${d.seenAhead || 14} that are on neither list`);
   const body = $("seenRows");
   body.replaceChildren();
   if (!d.seen || !d.seen.length) {

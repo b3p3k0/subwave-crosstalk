@@ -394,7 +394,8 @@ const TAB = {
           if (o.marks.length) oc.appendChild(marksList(o));
           if (o.marks.length) tr.classList.add("flagged");
         } else {
-          oc.appendChild(el("span", "note-text", "not on the sheet"));
+          const capped = (d.outlets && d.outlets.total) > ((d.outlets && d.outlets.facts) || []).length;
+          oc.appendChild(el("span", "note-text", capped ? "not in the facts the page shows (too many to send)" : "not on the sheet"));
         }
         tr.appendChild(oc);
         tb.appendChild(tr);
@@ -458,7 +459,9 @@ const TAB = {
           return;
         }
         if (!o) {
-          side.appendChild(el("p", "note-text", "Not on the fact sheet (FACTS.md) or in a plan with its sources."));
+          const capped = d.outlets && d.outlets.total > (d.outlets.facts || []).length;
+          side.appendChild(el("p", "note-text", capped ? "Not among the facts the page was sent (too many); crosstalk outlets check reads them all."
+            : "Not on the fact sheet (FACTS.md) or in a plan with its sources."));
           return;
         }
         const ul = el("ul", "src-list");

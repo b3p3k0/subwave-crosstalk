@@ -360,3 +360,84 @@ def test_the_web_check_counts_every_fact_and_puts_marked_ones_first(page, monkey
     page.req("POST", "/api/ui/outlets", {"op": "ban", "address": "bad.example"}, cookie=cookie, csrf=csrf)
     d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=facts", cookie=cookie)[1]["outlets"]
     assert d["total"] == 8 and d["marked"] == 1 and d["facts"][0]["id"] == "E-8" and len(d["facts"]) == 3
+
+
+# ---------------------------------------------------------------- from the U4 confirm pass (codex, 2026-12-30)
+
+@pytest.mark.parametrize("piece", ["https://other.example/search?q=county.gov", "https://other.example/#county.gov",
+                                   "https://other.example/county.gov/page"])
+def test_a_link_path_is_never_read_as_an_address(piece):
+    assert not outlets.matches("county.gov", piece)
+    assert outlets.hosts_in(piece)[0] == "other.example"
+
+
+def test_the_link_host_comes_before_names_that_look_like_files():
+    assert outlets.key_of("[report.pdf](https://county.gov/report.pdf)") == "county.gov"
+    assert outlets.key_of("[v1.2.beta](https://county.gov/release)") == "county.gov"
+
+
+def test_many_links_stay_fast():
+    import time
+    piece = " ".join(f"https://h{i}.example/x" for i in range(8000))
+    entries = [{"address": f"e{i}.example", "name": "", "why": ""} for i in range(200)]
+    t = time.perf_counter()
+    outlets.match_list(entries, piece)
+    assert time.perf_counter() - t < 0.5
+
+
+def test_a_folder_in_place_of_the_lists_file_is_an_error_without_a_leak(tmp_path):
+    f = tmp_path / "outlets.toml"
+    f.mkdir()
+    before = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else None
+    for _ in range(5):
+        with pytest.raises(outlets.OutletError):
+            outlets.read(f)
+    if before is not None:
+        assert len(os.listdir("/proc/self/fd")) == before
+
+
+@pytest.mark.parametrize("text", ["banned = false\n", "preferred = 0\n",
+                                  'preferred = ["a.example", {address = "a.example", name = 3}]\n'])
+def test_lists_of_the_wrong_kind_are_errors(tmp_path, text):
+    f = tmp_path / "outlets.toml"
+    f.write_text(text)
+    with pytest.raises(outlets.OutletError):
+        outlets.read(f)
+
+
+def test_an_unreadable_sheet_or_too_many_plans_is_not_a_pass(tmp_path, monkeypatch):
+    ep = tmp_path / "ep"
+    shutil.copytree(EXAMPLE, ep)
+    (ep / "FACTS.md").unlink()
+    os.symlink(EXAMPLE / "FACTS.md", ep / "FACTS.md")
+    assert any("FACTS.md" in p for p in outlets.check(ep, lists())[1])
+    monkeypatch.setattr(outlets.episodes, "MAX_FILES", 2)
+    for n in (2, 3):
+        (ep / "plans" / f"part{n}.json").write_text("{}")
+    assert any("more than 2 plans" in p for p in outlets.check(ep, lists())[1])
+
+
+def test_tables_without_edge_pipes_are_read():
+    text = "| ID | Sources |\n|---|---|\n| D-1 | AP |\n\nID | Fact | Sources\n---|---|---\nD-2 | b | county.gov\n"
+    assert outlets.sheet_facts(text) == [("D-1", "", "AP"), ("D-2", "b", "county.gov")]
+
+
+def test_seen_charges_air_reads_to_its_budget(page, monkeypatch):
+    monkeypatch.setattr(outlets, "SEEN_BYTES", 10)
+    shutil.copytree(EXAMPLE, page.root / day(-1))
+    cookie, _ = page.sign_in()
+    d = page.req("GET", "/api/ui/outlets", cookie=cookie)[1]
+    assert d["seenIncomplete"]
+
+
+def test_the_zone_comes_back_even_with_a_broken_lists_file(page):
+    (page.root.parent / "outlets.toml").write_text("preferred = 3\n")
+    cookie, _ = page.sign_in()
+    d = page.req("GET", "/api/ui/outlets", cookie=cookie)[1]
+    assert d["error"] and d["timezone"] == "UTC"
+
+
+def test_page_fields_of_the_wrong_type_are_refused(page):
+    cookie, csrf = page.sign_in()
+    for body in ({"op": "prefer", "address": "a.example", "name": 0}, {"op": "ban", "address": "a.example", "why": False}):
+        assert page.req("POST", "/api/ui/outlets", body, cookie=cookie, csrf=csrf)[0] == 400, body
