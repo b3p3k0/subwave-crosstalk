@@ -98,6 +98,8 @@ class Jobs:
             return
         for p in sorted(self.dir.glob("*.json")):
             rec = self._read(p.stem)
+            if rec and rec.get("ended"):
+                self._scrub_log(rec["name"])     # finished while the page was away, or before scrubbing existed
             if not rec or rec.get("ended"):
                 continue
             if _alive(rec) and self.current is None:
@@ -179,7 +181,10 @@ class Jobs:
                 raw = f.read(MAX_SCRUB + 1)
             if len(raw) > MAX_SCRUB:
                 return
-            clean = self.scrub(raw.decode("utf-8", "replace")).encode()
+            try:
+                clean = self.scrub(raw.decode("utf-8", "replace")).encode()
+            except Exception:            # a bad config must never keep a finished job from being recorded
+                return
             if clean == raw:
                 return
             tmp = self.dir / f".{name}.{secrets.token_hex(4)}.tmp"
@@ -191,7 +196,10 @@ class Jobs:
             pass
 
     def _finish(self, rec, code):
-        self._scrub_log(rec["name"])
+        try:
+            self._scrub_log(rec["name"])
+        except Exception:
+            pass
         with self.lock:
             rec.update(ended=time.time(), code=code)
             if rec is self.current:

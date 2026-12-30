@@ -243,21 +243,22 @@ class State:
             cfg = config.load(cfg["_path"]) if cfg.get("_path") else cfg     # secrets added since start-up too
         except (SystemExit, OSError, ValueError):
             pass
-        names = ["SUBWAVE_TOKEN", "SUBWAVE_AIR_TOKEN", "SUBWAVE_ADMIN_PASS",
-                 (cfg.get("writer") or {}).get("api_key_env") or ""]
+        key_env = (cfg.get("writer") or {}).get("api_key_env") if isinstance(cfg.get("writer"), dict) else None
+        names = ["SUBWAVE_TOKEN", "SUBWAVE_AIR_TOKEN", "SUBWAVE_ADMIN_PASS", key_env if isinstance(key_env, str) else ""]
         found += [os.environ.get(n) for n in names if n]
         for key in ("token_file", "air_token_file"):
             f = (cfg.get("station") or {}).get(key)
             if f:
                 try:
                     found.append(config.read_secret_file(config.path_of(cfg, f)))
-                except (SystemExit, OSError, UnicodeDecodeError):
+                except (SystemExit, OSError, UnicodeDecodeError, TypeError, ValueError):
                     pass
         try:
             user, pw = config.admin_login(cfg)
             found += [pw, base64.b64encode(f"{user}:{pw}".encode()).decode()]
-        except (SystemExit, OSError, UnicodeDecodeError):
+        except (SystemExit, OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError):
             pass
+        found = [x for x in found if isinstance(x, str)]
         with self.lock:                  # only ever grows: a secret since removed from the config stays hidden
             self.secrets_seen.update(x for x in found if x and len(x) >= 6)
             return sorted(self.secrets_seen, key=len, reverse=True)
@@ -599,9 +600,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return out
         h = st["holder"]
         if st.get("undo_failed"):
-            n = len(st["undo_failed"].get("parts") or [])
-            out["error"] = (f"A cancelled upload left {n} part{'' if n == 1 else 's'} on the station, and nothing will "
-                            "play them: run Clean up, then upload again.")
+            out["error"] = air.leftover_warning(st)
         out["airAt"] = self._air_at(ep.name, ac)
         rows = [plain_values(r) for r in rows]
         for r in rows:
@@ -762,7 +761,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 row["group"] = "aired" if done and not on else "upcoming"
                 planned = next((x["count"] for x in steps if x["key"] == "plan"), 0)
                 stage = episodes.sources_stage(ep)
-                if on:
+                if st and st.get("undo_failed"):
+                    row["status"] = air.leftover_warning(st)
+                elif on:
                     row["status"] = f"on air now, part {on[0]} of {len(parts)}"
                 elif done:
                     row["status"] = (f"aired, {played} of {len(parts)} parts" if played else "nothing aired")
@@ -802,7 +803,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if name == "air":
                 ac = air.air_cfg(self.st.cfg)
                 st, rows, err = self._air_read(ep, ac)
-                out["error"] = err
+                out["error"] = err or (air.leftover_warning(st) if st else None)
                 if rows is not None:
                     rows = [plain_values(r) for r in rows]
                     for r in rows:
@@ -1108,10 +1109,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ui_jobs.Busy as e:
             return self._error(409, str(e))
         except OSError as e:
-            run = self.st.jobs.running()
-            if run and run.get("action") in ui_jobs.NO_KILL:
-                return self._error(409, f"it started but couldn't be recorded ({self._plain(e)}), so it was cancelled "
-                                        "at once: it is taking back anything it sent. Watch the strip.")
+            cur = self.st.jobs.current
+            if cur and cur.get("action") in ui_jobs.NO_KILL and cur.get("pid") and cur.get("label") == label:
+                what = ("it is taking back anything it sent" if action == "upload"
+                        else "it stops between deletions; run Clean up again after")
+                if not cur.get("ended") and cur.get("cancelled"):
+                    return self._error(409, f"it started but couldn't be recorded ({self._plain(e)}), so it was "
+                                            f"cancelled at once: {what}. Watch the strip.")
+                return self._error(409, f"it started but couldn't be recorded ({self._plain(e)}), and it has already "
+                                        "ended: see its output under Earlier, and check the Air tab before going on.")
             return self._error(409, f"couldn't start it: {self._plain(e)}")
         return self._send(200, {"ok": True, "job": self._job_out(rec, output=True)})
 

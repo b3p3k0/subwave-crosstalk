@@ -111,7 +111,7 @@ and can stop it; taking over from an agent comes later, if at all.
 | U2 | **Today**: the next episode to air, its pipeline read from the folder, the air board, the runner, activity; Stop the show; a note for the producer. `air status` and the page share one status function | Tests on built episode folders cover every part state; `air status` output is unchanged for readable folders (one deliberate change: a live pid that doesn't hold the lock no longer counts as in progress); stop and note pass the request checks |
 | U3 | **Episodes**, read-only: the list (next to air on top, then later ones; aired ones after, newest first) and each episode's tabs (plan, facts, drafts, script, second opinion, audio, air, sources page) | Every tab reads the example episode. Built 2026-12-30 |
 | U4 | **Outlets**: preferred and banned lists in one file, a Preferred only switch, and a check that marks facts citing a banned outlet (or, with Preferred only, no preferred one). `AGENTS.md` tells the producer to read the file first. **Seen in research**: outlets cited lately that are on neither list, each expandable to the facts it supplied (episode, fact, what it said, other sources for it, whether it aired), with Prefer and Ban (maintainer, 2026-12-29) | The check works from the CLI and the page. Built 2026-12-30 |
-| U5 | **Pre-production actions**: new episode, a plain text editor for plans and scripts, write, record, upload, dry run, clean up, sources page, each as its CLI command with its output; the Human in the loop gate | Each action runs its CLI command; a test station shows the result; nothing is pressed |
+| U5 | **Pre-production actions**: new episode, a plain text editor for plans and scripts, write, record, upload, dry run, clean up, sources page, each as its CLI command with its output; the Human in the loop gate | Each action runs its CLI command; a test station shows the result; nothing is pressed. Built 2026-12-30 |
 | U6 | **Setup**: the station checklist in README order, pairing, cast | A new user can go from an empty config to a passing check in the page |
 | U7 | Docs (README, REFERENCE, TESTING, NOTICE), a second model's review of the whole, then the merge (the maintainer's call) | No Blocker or Required left |
 
@@ -261,10 +261,18 @@ folders; the editor saves through folder handles that never follow a link, one p
 refuses a reused seed and a plan whose `part` doesn't match its file; job output has this machine's station and
 writer secrets replaced by `[redacted]`.
 
+Four review rounds in all (round 1 and three confirm passes); every finding was checked against the code and kept, and
+each fix has a test (the ones for the upload Blockers fail on the code before them). Verdicts are kept with the
+maintainer's notes. Closed 2026-12-30 with no Blocker open in a single-fault scenario.
+
 **U5 known limits**: a producer writing a file in the milliseconds between a page save's check and its rename can be
 replaced (the producer takes no lock); the folder checks before an action are a check, not a lock (the CLI trusts the
-folder, as U2 says); `ui-jobs/*.log` keeps the raw output, in a folder only its owner should read; Human in the loop
-is a step in the workflow, not a lock.
+folder, as U2 says); job logs are scrubbed of this machine's secrets when a job ends and at start-up, but a secret
+removed from the config while the page was down can't be known, so a log from that time can keep it (the folder is
+its owner's); a job whose pid can't be recorded is watched from memory only, so a restart in the next seconds loses
+it; if a cancelled upload's undo is refused by the station and the disk refuses every write, the log names the files
+and STOP is the last resort; Human in the loop is a step in the workflow, not a lock; secrets shorter than six
+characters are not redacted.
 
 ## Later slices (not planned yet)
 

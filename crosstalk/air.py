@@ -104,6 +104,36 @@ def log(d, step, quiet=False, **kw):
         f.write(line + "\n")
 
 
+def _disarm(d):
+    """Take a cancelled upload's record out of play: set it aside, else delete it, else write STOP (a run checks
+    for STOP before every press). Each step needs less of the disk than the one before."""
+    try:
+        (d / "jingles.json").rename(d / f"jingles.{int(time.time())}.undone.json")
+        return
+    except OSError:
+        pass
+    try:
+        (d / "jingles.json").unlink()
+        return
+    except OSError:
+        pass
+    try:
+        write_stop(d)
+        _quiet_log(d, "upload undo: the record couldn't be set aside, so STOP was written")
+    except OSError as e:
+        _quiet_log(d, "upload undo FAILED to disarm: run `air stop`, then `air cleanup`", error=redact(e))
+
+
+def leftover_warning(st):
+    """What to tell a person when a cancelled upload left parts on the station, or None."""
+    left = st.get("undo_failed")
+    if not left:
+        return None
+    n = len(left.get("parts") or [])
+    return (f"A cancelled upload left {n} part{'' if n == 1 else 's'} on the station, and nothing will play "
+            f"{'it' if n == 1 else 'them'}: run Clean up, then upload again.")
+
+
 def _quiet_log(d, step, **kw):
     """A log line during an undo: a log that can't be written must not stop the undo."""
     try:
@@ -458,7 +488,7 @@ def cmd_upload(cfg, a):
             else:
                 _quiet_log(d, "upload undone", part=r["part"], filename=r["filename"])
         if wrote:          # never leave a playable record of a cancelled upload, whatever else fails
-            (d / "jingles.json").rename(d / f"jingles.{int(time.time())}.undone.json")
+            _disarm(d)
         if left:
             # Something stayed on the station: a record of exactly that, so `air cleanup` can remove it. If even
             # this can't be written, the log lines above name each file to remove by hand.
@@ -583,6 +613,8 @@ def _archived(d):
         return None
     try:
         m = json.loads(read_plain(best[1]))
+        if isinstance(m, dict) and m.get("undo_failed"):
+            return None                  # leftovers of a cancelled upload, since cleaned up: nothing was uploaded
         return m if isinstance(m, dict) and isinstance(m.get("parts"), list) else None
     except (OSError, ValueError, SystemExit):
         return None
@@ -723,6 +755,8 @@ def cmd_status(cfg, a):
     air_dir(a.episode)
     st = episode_status(a.episode)
     print("uploaded:", json.dumps(st["uploaded"]))
+    if st.get("undo_failed"):
+        print("WARNING:", leftover_warning(st), json.dumps(st["undo_failed"].get("parts")))
     print("pressed:", st["pressed_raw"] if st["pressed_raw"] is not None else "nothing")
     print("STOP:", st["stop"])
     h = st["holder"]

@@ -877,3 +877,74 @@ def test_a_cancelled_uploads_leftovers_are_not_shown_as_uploaded(desk):
     assert st["uploaded"] is None and st["undo_failed"]
     step = [x for x in episodes.pipeline(ep, 2, [], st) if x["key"] == "upload"][0]
     assert step["done"] is False and "run Clean up" in step["note"]
+
+
+# ---------------------------------------------------------------- from the fourth confirm pass
+
+def test_when_the_record_cant_be_moved_or_removed_stop_is_written(desk, monkeypatch):
+    import signal as sig
+    ep = recorded(desk.root)
+    monkeypatch.setenv("SUBWAVE_TOKEN", TOKEN)
+    monkeypatch.setenv("SUBWAVE_AIR_TOKEN", TOKEN)
+    real, calls = air.write_json, []
+
+    def then_cancel(path, obj):
+        calls.append(1)
+        real(path, obj)
+        if len(calls) == 1:
+            os.kill(os.getpid(), sig.SIGINT)
+    monkeypatch.setattr(air, "write_json", then_cancel)
+
+    def no(*a, **k):
+        raise OSError(5, "Input/output error")
+    monkeypatch.setattr(Path, "rename", no)
+    monkeypatch.setattr(Path, "unlink", no)
+    desk.station.refuse_delete = {"jingle_0000.wav", "jingle_0001.wav"}
+    args = SimpleNamespace(episode=str(ep), date=None, dry_run=False, today=False)
+    with pytest.raises(KeyboardInterrupt):
+        air.cmd_upload(desk.cfg, args)
+    monkeypatch.undo()
+    assert (ep / "air" / "STOP").exists()                       # a run would press nothing
+    assert desk.station.presses == []
+
+
+def test_a_cleaned_up_cancelled_upload_does_not_count_as_uploaded(desk):
+    from crosstalk import episodes
+    ep = recorded(desk.root)
+    (ep / "air" / "jingles.1.removed.json").write_text(json.dumps({"air_date": DAY, "undo_failed": True,
+                                                                    "parts": [{"part": 2, "filename": "j2.wav"}]}))
+    st = air.episode_status(ep)
+    step = [x for x in episodes.pipeline(ep, 2, [], st) if x["key"] == "upload"][0]
+    assert step["count"] == 0 and not step["done"]
+
+
+def test_leftovers_show_on_the_air_tab_and_in_status(desk, capsys):
+    ep = recorded(desk.root)
+    (ep / "air" / "jingles.json").write_text(json.dumps({"air_date": DAY, "undo_failed": True,
+                                                          "parts": [{"part": 2, "filename": "j2.wav"}]}))
+    tab = desk.get(f"/api/ui/episode?episode={DAY}&tab=air")[1]
+    assert "left 1 part on the station" in tab["error"]
+    rows = desk.get("/api/ui/episodes")[1]["episodes"]
+    assert "run Clean up" in [r for r in rows if r["episode"] == DAY][0]["status"]
+    air.cmd_status(desk.cfg, SimpleNamespace(episode=str(ep)))
+    assert "WARNING: A cancelled upload left 1 part" in capsys.readouterr().out
+
+
+def test_a_bad_config_never_keeps_a_finished_job_running(desk):
+    (desk.root / DAY).mkdir()
+    path = desk.cfg["_path"]
+    path.write_text(path.read_text().replace('token_file = "token"\n', 'token_file = true\n', 1))
+    job = desk.run({"action": "check", "episode": DAY})
+    assert not job["running"] and desk.st.jobs.running() is None
+
+
+def test_logs_from_before_a_restart_are_scrubbed_at_start(desk, monkeypatch):
+    (desk.root / DAY).mkdir()
+    d = desk.cfg["_root"] / "ui-jobs"
+    d.mkdir(exist_ok=True)
+    name = "20310506-120000-000-check"
+    (d / f"{name}.log").write_text(f"old: {TOKEN}\n")
+    desk.st.jobs._write({"name": name, "action": "check", "label": "x", "episode": DAY, "command": "x",
+                         "started": 1, "ended": 2, "code": 0, "pid": None, "ticks": None, "cancelled": False})
+    ui.State(desk.cfg, "127.0.0.1", 0, True, "x", (), desk.root)        # a fresh start of the page
+    assert TOKEN not in (d / f"{name}.log").read_text()
