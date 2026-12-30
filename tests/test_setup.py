@@ -849,7 +849,8 @@ def test_a_station_token_a_login_cant_carry_is_never_saved(desk, tmp_path):
 
 def test_secret_sounding_fields_are_masked_in_reports():
     from crosstalk import check
-    out = check._redacted({"status": "on-air", "password": "p4ss-word-value", "nested": {"api_key": "k-123456"}})
+    out = check._redacted({"status": "on-air", "password": "p4ss-word-value", "nested": {"api_key": "k-123456"}},
+                          mask=True)
     assert out == {"status": "on-air", "password": "***", "nested": {"api_key": "***"}}
 
 
@@ -891,7 +892,7 @@ def test_toml_escapes_are_undone_before_looking_for_logins(bare):
 
 def test_secret_fields_are_masked_whole():
     from crosstalk import check
-    out = check._redacted({"auth": {"token": {"value": "abc-123-secret"}}, "cookies": ["c1-secret-value"]})
+    out = check._redacted({"auth": {"token": {"value": "abc-123-secret"}}, "cookies": ["c1-secret-value"]}, mask=True)
     assert "abc-123-secret" not in json.dumps(out) and "c1-secret-value" not in json.dumps(out)
 
 
@@ -953,3 +954,47 @@ def test_a_nul_in_a_login_path_is_a_config_problem(desk):
     touch_config(desk, 'air_token_file = "token"', 'air_token_file = "a\\u0000b.token"')
     g = desk.get("/api/ui/setup")
     assert g[0] == 200 and "NUL" in (g[1]["configProblem"] or "")
+
+
+# ---- the review's findings (fifth confirm pass)
+
+def test_a_note_path_is_judged_where_the_writer_reads_it(tmp_path):
+    cfg = {"_root": tmp_path, "_path": tmp_path / "crosstalk.toml"}
+    assert ui_setup.inside(cfg, "./~/Documents/station.txt") is None
+    assert ui_setup.inside(cfg, "./cast/a.md") == "cast/a.md"
+
+
+def test_a_host_tag_that_sounds_secret_keeps_its_report(desk, tmp_path):
+    touch_config(desk, "[cast.GUEST]", "[cast.COOKIE]")
+    touch_config(desk, 'default_panel = ["GUEST"]', 'default_panel = ["COOKIE"]')
+    job = desk.run({"action": "selfcheck"})
+    assert job["code"] == 0, job["output"]
+    g = desk.get("/api/ui/setup")[1]
+    assert g["checks"]["check"]["reported"] and any(h["tag"] == "COOKIE" and h["voiceOk"] for h in g["hosts"])
+
+
+def test_check_fails_when_the_writer_key_isnt_set(desk):
+    touch_config(desk, 'model = "test"', 'model = "test"\napi_key_env = "CROSSTALK_TEST_KEY_UNSET"')
+    job = desk.run({"action": "selfcheck"})
+    assert job["code"] == 1 and "CROSSTALK_TEST_KEY_UNSET" in job["output"]
+
+
+def test_a_secret_that_matches_a_field_name_never_breaks_setup(desk, monkeypatch):
+    monkeypatch.setenv("SUBWAVE_ADMIN_USER", "admin")
+    monkeypatch.setenv("SUBWAVE_ADMIN_PASS", "station")
+    code, g = desk.get("/api/ui/setup")
+    assert code == 200 and isinstance(g["station"], list)
+
+
+def test_a_url_login_with_a_space_is_found_in_broken_toml(bare):
+    b = bare('[station\napi = "http://user:pass word@127.0.0.1/api"\n')
+    assert b.get("/api/ui/setup/file?file=config")[0] == 409
+
+
+def test_a_check_report_without_its_voice_rows_doesnt_count(desk, tmp_path):
+    desk.run({"action": "selfcheck"})
+    rep = tmp_path / "ui-jobs" / "setup-check.json"
+    body = json.loads(rep.read_text())
+    body["rows"] = [r for r in body["rows"] if not r["name"].startswith("voice ")]
+    rep.write_text(json.dumps(body))
+    assert not desk.get("/api/ui/setup")[1]["checks"]["check"]["reported"]

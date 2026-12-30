@@ -248,7 +248,9 @@ def _well_formed(rep, which, cfg=None):
         if not isinstance(rep.get("hosts"), dict) or set(rep["hosts"]) != set(table(cfg, "cast")):
             return False               # one entry per configured host
         names = [r.get("name") for r in rep["rows"]]
-        if "ffmpeg" not in names or not any(n in ("station API", "station login") for n in names):
+        need = ["ffmpeg"] + [f"{w} {t}" for t in table(cfg, "cast") for w in ("character note", "voice")]
+        if not set(need) <= set(names) or not any(n in ("station API", "station login") for n in names) \
+                or not any(n in ("writer model server", "writer") for n in names):
             return False
     if "hosts" in rep and not (isinstance(rep["hosts"], dict) and all(isinstance(h, dict) for h in rep["hosts"].values())):
         return False
@@ -304,14 +306,18 @@ def inside(cfg, rel, also=()):
     not in the kit's working folders and not one of the login files. Else None."""
     if not isinstance(rel, str) or not rel or ".." in Path(rel).parts:
         return None                      # a .. after a linked folder means something else to the writer
-    if rel.startswith("~") and os.path.expanduser(rel) == rel:
-        return None                      # ~someone who doesn't exist
-    norm = os.path.normpath(os.path.expanduser(rel))
     root = os.path.normpath(str(cfg.get("_root") or ""))
-    if os.path.isabs(norm):          # an absolute path is fine when it lies inside the config's folder
-        if not root or os.path.commonpath([norm, root]) != root or norm == root:
-            return None
-        norm = os.path.relpath(norm, root)
+    if not root:
+        return None
+    try:                                 # resolved exactly as the writer resolves it (./~/x is the home folder)
+        target = os.path.normpath(str(config.path_of(cfg, rel)))
+    except RuntimeError:
+        return None                      # ~someone who doesn't exist
+    if Path(rel).parts[0].startswith("~") and not os.path.isabs(target):
+        return None                      # a home the writer can't expand either
+    if os.path.commonpath([target, root]) != root or target == root:
+        return None
+    norm = os.path.relpath(target, root)
     try:
         editor.check_rel(norm)
     except ValueError:

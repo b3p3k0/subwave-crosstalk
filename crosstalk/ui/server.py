@@ -60,7 +60,7 @@ BINDINGS = ("station.api", "station.allow_plain_http", "writer.url", "writer.api
 LOGIN_FILES = ("station.token_file", "station.air_token_file", "station.admin_env_file", "ui.password_file")
 # Folders the page reads and writes in: never moved from the page (a Stop could land in the wrong folder).
 PLACES = ("ui.episodes", "outlets.file")
-URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s@]*:[^/\s@]*@")
+URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/@\n\"']*@")    # any userinfo, spaces and all
 CONFIG_ERRORS = (SystemExit, OSError, ValueError, TypeError, AttributeError, RuntimeError)
 SETUP_ACTIONS = ("selfcheck", "say", "aircheck", "ids", "pair")
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
@@ -1364,7 +1364,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(409, f"can't read the setup: {self._plain(e)}")
         g["stationAdmin"] = None if self.st.setup_only else self._station_admin()
         g["stationName"] = (self.st.cfg.get("station") or {}).get("name") or ""
-        return self._send(200, json.loads(self.st.scrub_secrets(json.dumps(g))))
+        return self._send(200, _scrub_values(g, self.st.scrub_secrets))
 
     def _setup_target(self, which):
         """(folder, file inside it, label, check) for a file Setup edits: the config, a character note, the house
@@ -1608,6 +1608,17 @@ TOML_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", "e": "\x1
 
 def _unescape(m):
     return _char(m.group(1) or m.group(2)) if (m.group(1) or m.group(2)) else TOML_ESCAPES[m.group(3)]
+
+
+def _scrub_values(v, scrub):
+    """SCRUB applied to every string value; keys (the page's own field names) are left alone."""
+    if isinstance(v, str):
+        return scrub(v)
+    if isinstance(v, dict):
+        return {k: _scrub_values(x, scrub) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_scrub_values(x, scrub) for x in v]
+    return v
 
 
 def _char(hexdigits):

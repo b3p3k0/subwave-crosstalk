@@ -52,7 +52,7 @@ def main(argv=None):
         from .subwave import Subwave
         station = Subwave(cfg)
         h = station.health()
-        rows.append(("station API", f"ok ({json.dumps(_redacted(h), ensure_ascii=False)[:60]})"))
+        rows.append(("station API", f"ok ({json.dumps(_redacted(h, mask=True), ensure_ascii=False)[:60]})"))
     except SystemExit as e:
         rows.append(("station login", f"FAIL: {http.redact(e)}"))
     except Exception as e:
@@ -90,8 +90,11 @@ def main(argv=None):
         base = w["url"].split("/v1/")[0]
         key = os.environ.get(w["api_key_env"]) if w.get("api_key_env") else None
         http.register_secret(key)
-        rows.append(("writer model server", reach(base + "/v1/models",
-                                                  headers={"Authorization": f"Bearer {key}"} if key else None)))
+        if w.get("api_key_env") and not key:     # writing would refuse every draft: say so here
+            rows.append(("writer model server", f"FAIL: writer.api_key_env names {w['api_key_env']}, which isn't set"))
+        else:
+            rows.append(("writer model server", reach(base + "/v1/models",
+                                                      headers={"Authorization": f"Bearer {key}"} if key else None)))
     else:
         rows.append(("writer", "FAIL: [writer] url not set"))
     e = cfg.get("ears") or {}
@@ -166,14 +169,14 @@ def write_report(path, report):
 SECRET_KEYS = re.compile(r"(?i)password|passwd|token|secret|authorization|api[_-]?key|cookie")
 
 
-def _redacted(v):
-    """Every string in the report redacted on its own, and any value filed under a secret-sounding key masked: the
-    structure and the keys are left alone."""
+def _redacted(v, mask=False):
+    """Every string redacted on its own; the structure and the keys are left alone. MASK (for what the station
+    sends, not the report's own fields such as host tags): any value under a secret-sounding key masked whole."""
     if isinstance(v, str):
         return http.redact(v)
     if isinstance(v, dict):
-        return {k: "***" if isinstance(k, str) and SECRET_KEYS.search(k) and not isinstance(x, bool)
-                else _redacted(x) for k, x in v.items()}
+        return {k: "***" if mask and isinstance(k, str) and SECRET_KEYS.search(k) and not isinstance(x, bool)
+                else _redacted(x, mask) for k, x in v.items()}
     if isinstance(v, list):
-        return [_redacted(x) for x in v]
+        return [_redacted(x, mask) for x in v]
     return v
