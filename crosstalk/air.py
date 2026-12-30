@@ -127,18 +127,21 @@ def parts_of(ep):
         n += 1
 
 
-def read_part(path):
-    """A recording's bytes, as upload sends them: a plain file (no link, no pipe), at most the upload cap."""
+def read_part(path, check_only=False):
+    """A recording's bytes, as upload sends them: a plain file (no link, no pipe), at most the upload cap.
+    CHECK_ONLY opens and checks it without reading."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as e:
-        raise SystemExit(f"{path}: can't read it ({e.strerror or e})")
+        raise SystemExit(f"{path}: can't read it ({e.strerror or e}; a link is never followed)")
     with os.fdopen(fd, "rb") as fh:
         st = os.fstat(fh.fileno())
         if not stat.S_ISREG(st.st_mode):
             raise SystemExit(f"{path}: not a plain file")
         if st.st_size > UPLOAD_CAP:
             raise SystemExit(f"{path} is over the station's 25 MB upload cap")
+        if check_only:
+            return b""
         data = fh.read(UPLOAD_CAP + 1)
     if len(data) > UPLOAD_CAP:
         raise SystemExit(f"{path} is over the station's 25 MB upload cap")
@@ -375,8 +378,7 @@ def cmd_upload(cfg, a):
     if len(parts) > len(ac["times"]):
         raise SystemExit(f"{len(parts)} parts but only {len(ac['times'])} part_times")
     for p in parts:
-        if p.stat().st_size > UPLOAD_CAP:
-            raise SystemExit(f"{p} is over the station's 25 MB upload cap")
+        read_part(p, check_only=True)      # before anything is removed from the station
     if (d / "pressed.json").exists():
         raise SystemExit(f"this episode has already been played ({d / 'pressed.json'}): make a new episode folder")
     approved = None            # part -> (source, sha256) a person approved, when Human in the loop is on
@@ -395,6 +397,7 @@ def cmd_upload(cfg, a):
         print("replacing the parts uploaded before")
         _remove(cfg, d, station)
     done = []
+    wrote = False
     label = cfg["show"].get("name", "Crosstalk")
     ep_root = Path(a.episode).resolve()
     # Ctrl-C (the web page's Cancel) is held until the part in flight is recorded, so the undo below always
@@ -424,7 +427,12 @@ def cmd_upload(cfg, a):
         missing = [r["filename"] for r in done if r["filename"] not in listed]
         if missing:
             raise SystemExit(f"uploaded but not listed by the station: {missing}")
+        if interrupted:
+            raise KeyboardInterrupt
         write_json(d / "jingles.json", {"air_date": air_date, "parts": done})
+        wrote = True
+        if interrupted:                    # a cancel during the write: the record goes too, nothing stays armed
+            raise KeyboardInterrupt
     except BaseException:
         for r in done:  # never leave half an episode on the station
             try:
@@ -432,6 +440,8 @@ def cmd_upload(cfg, a):
                 log(d, "upload undone", part=r["part"], filename=r["filename"])
             except Exception as e:
                 log(d, "upload undo FAILED: remove it by hand", filename=r["filename"], error=redact(e))
+        if wrote:
+            (d / "jingles.json").rename(d / f"jingles.{int(time.time())}.undone.json")
         raise
     finally:
         if held:

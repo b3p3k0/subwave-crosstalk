@@ -254,6 +254,8 @@ def test_bad_actions_are_refused(desk, body, code, says):
     (ep / "plans" / "part1.json").write_text(json.dumps(GOOD_PLAN))
     (ep / "script").mkdir()
     (ep / "script" / "part1.txt").write_text("ANCHOR: Hi.\n")
+    (desk.root.parent / "x" / "script").mkdir(parents=True, exist_ok=True)      # "../x" exists: refused by name
+    (desk.root.parent / "x" / "script" / "part1.txt").write_text("ANCHOR: Hi.\n")
     got, out = desk.post("/api/ui/action", body)
     assert got == code and says in out["error"]
     assert desk.st.jobs.running() is None
@@ -357,7 +359,7 @@ def test_a_new_plan_starts_from_the_template_and_must_be_a_plan(desk):
     assert code == 400 and "JSON" in out["error"]
 
 
-@pytest.mark.parametrize("bad", ['{"part": "part1", "minutes": NaN, "brief": "x"}',
+@pytest.mark.parametrize("bad", ['{"part": "part1", "minutes": 4, "brief": "x", "heard": NaN}',
                                  '{"part": "part1", "minutes": 4, "brief": "x", "facts": ["T-1 ok", 7]}',
                                  '{"part": "part1", "minutes": 4, "brief": "x", "facts": {"T-1": "x"}}'])
 def test_plans_are_strict(desk, bad):
@@ -542,10 +544,31 @@ def test_nothing_starts_when_its_record_cannot_be_written(desk, monkeypatch):
 
     def fail(rec):
         raise OSError("disk full")
+    launched = []
+    monkeypatch.setattr(ui_jobs.subprocess, "Popen", lambda *a, **k: launched.append(a))
     monkeypatch.setattr(desk.st.jobs, "_write", fail)
     code, out = desk.post("/api/ui/action", {"action": "check", "episode": DAY})
     assert code == 409 and "disk full" in out["error"]
-    assert desk.st.jobs.running() is None and desk.st.jobs.proc is None
+    assert launched == [] and desk.st.jobs.running() is None
+
+
+def test_a_run_whose_pid_cannot_be_recorded_is_stopped_at_once(desk, monkeypatch):
+    (desk.root / DAY).mkdir()
+    slow(desk.st.jobs)
+    real, calls = desk.st.jobs._write, []
+
+    def second_fails(rec):
+        calls.append(rec.get("pid"))
+        if rec.get("pid") and not rec.get("ended"):
+            raise OSError("disk full")
+        return real(rec)
+    monkeypatch.setattr(desk.st.jobs, "_write", second_fails)
+    code, out = desk.post("/api/ui/action", {"action": "check", "episode": DAY})
+    assert code == 409
+    pid = [c for c in calls if c][0]
+    time.sleep(0.2)
+    assert ui_jobs._start_ticks(pid) is None or not Path(f"/proc/{pid}").exists()
+    assert desk.st.jobs.running() is None
 
 
 def test_a_linked_jobs_folder_is_refused(desk, tmp_path):
@@ -584,3 +607,117 @@ def test_the_gate_is_read_as_upload_will_read_it(gated):
     path = gated.cfg["_path"]
     path.write_text(path.read_text().replace("human_in_the_loop = true", "human_in_the_loop = false"))
     assert gated.get(f"/api/ui/approval?episode={DAY}")[1]["gate"] is False
+
+
+# ---------------------------------------------------------------- from the U5 confirm pass
+
+def test_cancel_during_the_final_listing_undoes_the_upload(desk):
+    recorded(desk.root)
+    desk.station.list_delay = 1.5
+    code, out = desk.post("/api/ui/action", {"action": "upload", "episode": DAY})
+    deadline = time.time() + 10
+    while len(desk.station.jingles) < 2 and time.time() < deadline:   # both parts up: it is listing now
+        time.sleep(0.05)
+    time.sleep(0.3)
+    assert desk.post("/api/ui/cancel", {"name": out["job"]["name"]})[0] == 200
+    while desk.st.jobs.running() and time.time() < deadline + 20:
+        time.sleep(0.2)
+    job = desk.get(f"/api/ui/job?name={out['job']['name']}")[1]
+    assert job["code"] != 0 and desk.station.jingles == {}
+    assert not (desk.root / DAY / "air" / "jingles.json").exists()
+
+
+def test_a_linked_recording_never_costs_the_upload_already_there(desk, tmp_path):
+    ep = recorded(desk.root)
+    assert desk.run({"action": "upload", "episode": DAY})["code"] == 0
+    before = dict(desk.station.jingles)
+    elsewhere = tmp_path / "elsewhere.flac"
+    shutil.copy(ep / "audio" / "part2" / "upload.flac", elsewhere)
+    (ep / "audio" / "part2" / "upload.flac").unlink()
+    (ep / "audio" / "part2" / "upload.flac").symlink_to(elsewhere)
+    job = desk.run({"action": "upload", "episode": DAY})
+    assert job["code"] == 1 and "link is never followed" in job["output"]
+    assert desk.station.jingles == before and (ep / "air" / "jingles.json").exists()
+
+
+def test_cleanup_works_with_the_audio_folder_archived_behind_a_link(desk, tmp_path):
+    ep = recorded(desk.root)
+    assert desk.run({"action": "upload", "episode": DAY})["code"] == 0
+    shutil.move(ep / "audio", tmp_path / "archive")
+    (ep / "audio").symlink_to(tmp_path / "archive")
+    assert desk.run({"action": "cleanup", "episode": DAY})["code"] == 0
+    assert desk.station.jingles == {}
+
+
+def test_a_second_cancel_stops_a_stuck_job_even_after_a_restart(desk):
+    (desk.root / DAY).mkdir()
+    desk.st.jobs._argv = lambda args, config: [
+        sys.executable, "-c", "import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(60)"]
+    rec = desk.st.jobs.start("record", "Stuck", [], DAY)
+    time.sleep(0.5)
+    assert desk.st.jobs.cancel(rec["name"])
+    time.sleep(0.5)
+    again = ui_jobs.Jobs(desk.cfg)                 # the page restarts: its kill timer is gone
+    assert again.running()["name"] == rec["name"]
+    assert again.cancel(rec["name"])               # the second Cancel kills
+    deadline = time.time() + 10
+    while again.running() and time.time() < deadline:
+        time.sleep(0.2)
+    assert again.running() is None
+
+
+def test_upload_and_cleanup_are_never_killed_by_a_second_cancel(desk):
+    (desk.root / DAY).mkdir()
+    slow(desk.st.jobs, 30)
+    rec = desk.st.jobs.start("upload", "Upload", [], DAY)
+    time.sleep(0.3)
+    desk.st.jobs.current["cancelled"] = True       # as if the Ctrl-C had gone and it is tidying up
+    code, out = desk.post("/api/ui/cancel", {"name": rec["name"]})
+    assert code == 409 and "already cancelling" in out["error"]
+    desk.st.jobs.proc.kill()
+
+
+@pytest.mark.parametrize("linked", ["audio/part1/takes", "air/air.log"])
+def test_linked_takes_and_air_files_are_refused(desk, tmp_path, linked):
+    ep = recorded(desk.root, parts=1)
+    (ep / "script" / "part1.txt").write_text("ANCHOR: Hi.\n")
+    target = ep / linked
+    if target.exists():
+        shutil.rmtree(target) if target.is_dir() else target.unlink()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(tmp_path)
+    action = "record" if "takes" in linked else "upload"
+    code, out = desk.post("/api/ui/action", {"action": action, "episode": DAY, "part": 1})
+    assert code == 400 and "link" in out["error"]
+
+
+def test_a_cancelled_drafts_seed_is_not_reused_and_random_seeds_avoid_taken_ones(desk):
+    ep = desk.root / DAY
+    (ep / "plans").mkdir(parents=True)
+    (ep / "plans" / "part1.json").write_text(json.dumps(GOOD_PLAN))
+    (ep / "writing").mkdir()
+    (ep / "writing" / "request-part1-s9.json").write_text("{}")          # a draft cancelled after its request
+    assert desk.post("/api/ui/action", {"action": "write", "episode": DAY, "part": 1, "seed": 9})[0] == 400
+    job = desk.run({"action": "write", "episode": DAY, "part": 1})
+    assert job["code"] == 0 and " --seed " in job["command"]
+
+
+def test_listen_refuses_a_recording_changed_since_the_page_showed_it(gated):
+    ep = recorded(gated.root, parts=1)
+    a = gated.get(f"/api/ui/approval?episode={DAY}")[1]
+    sha_shown = a["parts"][0]["sha256"]
+    assert gated.req("GET", f"/api/ui/part?episode={DAY}&part=1&kind=upload&sha256={sha_shown}", cookie=gated.cookie)[0] == 200
+    tone(ep / "audio" / "part1" / "upload.flac", secs=2)
+    code, out = gated.req("GET", f"/api/ui/part?episode={DAY}&part=1&kind=upload&sha256={sha_shown}", cookie=gated.cookie)
+    assert code == 409 and "changed since the page showed it" in out["error"]
+
+
+def test_an_encoded_admin_login_is_redacted_too(desk, monkeypatch):
+    import base64
+    (desk.root / DAY).mkdir()
+    monkeypatch.setenv("SUBWAVE_ADMIN_USER", "admin")
+    monkeypatch.setenv("SUBWAVE_ADMIN_PASS", "hunter22secret")
+    basic = base64.b64encode(b"admin:hunter22secret").decode()
+    desk.st.jobs._argv = lambda args, config: [sys.executable, "-c", f"print('Basic {basic} / hunter22secret')"]
+    job = desk.run({"action": "check", "episode": DAY})
+    assert basic not in job["output"] and "hunter22secret" not in job["output"]

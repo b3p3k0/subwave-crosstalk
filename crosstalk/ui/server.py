@@ -6,6 +6,7 @@ password, as Subwave's own admin does: a reverse proxy can make a loopback page 
 without this process being able to tell. The station tokens stay in this process: the browser never sees them.
 """
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import hmac
@@ -623,6 +624,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if int(n) > len(parts) or not self._inside(ep, parts[int(n) - 1]):
                 return self._error(404, "no recording for upload for this part")
             f = parts[int(n) - 1]
+            want = (q.get("sha256") or [""])[0]
+            if want:                        # only the version the page shows: a re-record is never heard as it
+                try:
+                    if hashlib.sha256(air.read_part(f)).hexdigest() != want:
+                        return self._error(409, "this recording changed since the page showed it: look again")
+                except SystemExit as e:
+                    return self._error(409, self._plain(e))
             return self._stream(f, "audio/flac" if f.suffix == ".flac" else "audio/mpeg")
         if kind == "script":
             f = ep / "script" / f"part{n}.txt"
@@ -913,6 +921,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _secrets(self):
         """The station and writer secrets this machine holds, so a command's output never carries one to the page."""
         cfg, found = self.st.cfg, []
+        try:
+            cfg = config.load(cfg["_path"]) if cfg.get("_path") else cfg     # secrets added since start-up too
+        except (SystemExit, OSError, ValueError):
+            pass
         names = ["SUBWAVE_TOKEN", "SUBWAVE_AIR_TOKEN", "SUBWAVE_ADMIN_PASS",
                  (cfg.get("writer") or {}).get("api_key_env") or ""]
         found += [os.environ.get(n) for n in names if n]
@@ -924,7 +936,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except (SystemExit, OSError, UnicodeDecodeError):
                     pass
         try:
-            found.append(config.admin_login(cfg)[1])
+            user, pw = config.admin_login(cfg)
+            found += [pw, base64.b64encode(f"{user}:{pw}".encode()).decode()]
         except (SystemExit, OSError, UnicodeDecodeError):
             pass
         return sorted({x for x in found if x and len(x) >= 6}, key=len, reverse=True)
@@ -977,6 +990,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     raise ValueError(f"{p.relative_to(ep)}/ is a link or a file: the page doesn't act through it")
 
     @staticmethod
+    def _no_linked_files(ep, *rels):
+        """Files a command appends to or replaces in place (the air log, the lock, the sources marker): never links."""
+        for rel in rels:
+            if (Path(ep) / rel).is_symlink():
+                raise ValueError(f"{rel} is a link: the page doesn't act through it")
+
+    AIR_FILES = ("air/air.log", "air/run.lock", "air/jingles.json", "air/sources.json", "air/approved.json")
+
+    @staticmethod
     def _plain_file(f, what):
         if f.is_symlink() or not f.is_file():
             raise ValueError(f"no {what} yet")
@@ -1013,12 +1035,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise ValueError(f"plans/part{n}.json: {e}")
             args = ["write", plan, ep / "writing"]
             seed, temp = body.get("seed"), body.get("temperature")
+
+            def taken(x):        # a draft, or the request or response of one (a cancelled draft leaves those)
+                return any(os.path.lexists(ep / "writing" / f"{pre}part{n}-s{x}{suf}") for pre, suf in
+                           (("", ".txt"), ("request-", ".json"), ("response-", ".json")))
             if seed is not None:
                 if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 31:
                     raise ValueError("a seed is a whole number from 0")
-                if os.path.lexists(ep / "writing" / f"part{n}-s{seed}.txt"):
+                if taken(seed):
                     raise ValueError(f"part {n} already has a draft with seed {seed}: pick another, or leave it empty")
-                args += ["--seed", seed]
+            else:
+                seed = next(x for x in iter(lambda: secrets.randbelow(2 ** 31), None) if not taken(x))
+            args += ["--seed", seed]
             if temp is not None:
                 if isinstance(temp, bool) or not isinstance(temp, (int, float)) or not 0 <= temp <= 2:
                     raise ValueError("temperature is a number from 0 to 2")
@@ -1026,11 +1054,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return action, f"Write part {n}", args, ep.name, True
         if action == "record":
             n = self._part_no(body)
-            self._real_dirs(ep, "script", f"audio/part{n}")
+            self._real_dirs(ep, "script", f"audio/part{n}/takes")
             script = self._plain_file(ep / "script" / f"part{n}.txt", f"script for part {n} (script/part{n}.txt)")
             return action, f"Record part {n}", ["render", script, ep / "audio" / f"part{n}"], ep.name, True
         if action == "sources":
             self._real_dirs(ep, "script", "plans", "audio", "site", "air")
+            self._no_linked_files(ep, *self.AIR_FILES)
             args = ["sources", ep, ep / "site"]
             title = body.get("title")
             if title:
@@ -1046,7 +1075,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                   "cleanup": ("Clean up", ["air", "cleanup", ep])}
         if action in simple:
             if action != "check":
-                self._real_dirs(ep, "air", "audio")
+                self._real_dirs(ep, "air", *(["audio"] if action in ("upload", "dryrun") else []))
+                self._no_linked_files(ep, *self.AIR_FILES)
             label, args = simple[action]
             return action, label, args, ep.name, True
         raise ValueError("no such action")
@@ -1068,9 +1098,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _cancel(self, body):
         name = body.get("name")
+        rec = self.st.jobs.record(name) if isinstance(name, str) else None
+        again = bool(rec and rec.get("cancelled"))
         if not isinstance(name, str) or not self.st.jobs.cancel(name):
+            if again and rec.get("action") in ui_jobs.NO_KILL and not rec.get("ended"):
+                return self._error(409, "already cancelling: it is taking back what it sent to the station")
             return self._error(409, "that action isn't running")
-        return self._send(200, {"ok": True, "message": "Cancelling: the command gets a Ctrl-C and tidies up."})
+        return self._send(200, {"ok": True, "message": "Stopped it." if again else
+                                "Cancelling: the command gets a Ctrl-C and tidies up."})
 
     # -- the editor (ui/editor.py)
 

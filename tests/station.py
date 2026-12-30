@@ -38,6 +38,7 @@ class Station:
         self.uploads = 0
         self.received = {}         # filename -> sha256 of the audio bytes the upload carried
         self.upload_delay = 0.0    # seconds an upload takes, after the station has kept the file
+        self.list_delay = 0.0      # seconds the jingle listing takes
         self.presses = []          # filenames, in order
         self.pending = []
         self.marker = {}
@@ -135,6 +136,8 @@ def make_server(st, port=0, host="127.0.0.1"):
                     "personas": [{"id": pid, "name": pid, "tts": {"engine": "kokoro", "voice": pid}}
                                  for pid in st.personas]}})
             if p == "/api/jingles":
+                if st.list_delay:
+                    time.sleep(st.list_delay)
                 return self.send(200, {"jingles": [{"filename": f} for f in st.jingles]})
             if p == "/api/dj/seam":
                 return self.send(200, {"asOf": time.time() * 1000, "markers": {"jingle": st.marker}})

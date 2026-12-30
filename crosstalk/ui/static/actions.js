@@ -100,8 +100,8 @@ function elapsed(job) {
 
 function outcome(job) {
   if (job.running) return ["running", "accent"];
+  if (job.code === 0) return [job.cancelled ? "done (the cancel came too late)" : "done", "solid"];
   if (job.cancelled) return ["cancelled", "danger"];
-  if (job.code === 0) return ["done", "solid"];
   if (job.code == null) return ["ended, exit unknown", "danger"];
   return [`failed (exit ${job.code})`, "danger"];
 }
@@ -124,9 +124,13 @@ function drawStrip(open) {
     const c = el("button", "btn sm danger", "Cancel");
     c.type = "button";
     c.addEventListener("click", async () => {
-      const yes = await askFirst(`Cancel ${job.label}?`, [
-        "The command gets a Ctrl-C and tidies up after itself: an upload takes back what it sent, a recording "
-        + "keeps the takes it finished. If it hasn't stopped 20 seconds later, it is killed."], "Cancel it", "danger");
+      const station = job.action === "upload" || job.action === "cleanup";
+      const yes = await askFirst(job.cancelled ? `Stop ${job.label} now?` : `Cancel ${job.label}?`, [
+        job.cancelled ? "It hasn't stopped after the Ctrl-C. Stopping it now ends it at once, without its tidying up."
+        : station ? "The command gets a Ctrl-C and finishes the part it is sending, then takes back everything it "
+          + "sent. It is never cut short, so a slow station can take a while; the strip says when it has ended."
+        : "The command gets a Ctrl-C and tidies up after itself (a recording keeps the takes it finished). If it "
+          + "hasn't stopped 20 seconds later, it is killed."], job.cancelled ? "Stop it" : "Cancel it", "danger");
       if (!yes) return;
       try {
         const r = await api("/api/ui/cancel", { method: "POST", body: JSON.stringify({ name: job.name }) });
@@ -207,19 +211,24 @@ async function showHistory() {
 let editing = null;
 
 async function openEditor(file, opts = {}) {
+  const ep = view.ep;                 // the episode asked about, whatever the page shows by the time it answers
+  if (editing && editing.saving) {
+    toast("A save is still on its way: wait a moment.", "err");
+    return;
+  }
   let f;
   try {
-    f = await api(`/api/ui/file?episode=${encodeURIComponent(view.ep)}&file=${encodeURIComponent(file)}`);
+    f = await api(`/api/ui/file?episode=${encodeURIComponent(ep)}&file=${encodeURIComponent(file)}`);
   } catch (e) {
     toast(e.message, "err", 8000);
     return;
   }
   const d = $("editDialog");
   const ta = $("editText");
-  editing = { ep: view.ep, file, version: f.version, start: opts.text != null ? null : f.text, max: f.maxBytes,
+  editing = { ep, file, version: f.version, start: opts.text != null ? null : f.text, max: f.maxBytes,
               discard: false, saving: false };
   ta.value = opts.text != null ? opts.text : f.text;
-  text("editTitle", `${opts.title || "Edit"} · ${shortDate(view.ep)} · ${file}`);
+  text("editTitle", `${opts.title || "Edit"} · ${shortDate(ep)} · ${file}`);
   const notes = [];
   if (!f.exists) notes.push("A new file: Save makes it.");
   if (opts.note) notes.push(opts.note);
@@ -248,23 +257,31 @@ async function saveEditor() {
   const save = act("editSave");
   const ta = $("editText");
   const sent = ta.value;
-  editing.saving = true;
+  const mine = editing;          // this save belongs to this editor, whatever opens after it
+  mine.saving = true;
   save.disabled = true;
+  act("editCancel").disabled = true;
   ta.readOnly = true;            // what is saved is what is on screen
   try {
     const r = await api("/api/ui/file", { method: "POST", body: JSON.stringify({
-      episode: editing.ep, file: editing.file, text: sent, version: editing.version }) });
-    editing.version = r.version;
-    editing.start = sent;
-    $("editDialog").close();
+      episode: mine.ep, file: mine.file, text: sent, version: mine.version }) });
+    mine.version = r.version;
+    mine.start = sent;
+    mine.saving = false;
+    if (editing === mine) $("editDialog").close();
     toast(r.message);
     if (jobDone) jobDone(null);
   } catch (e) {
-    err.hidden = false;
-    err.textContent = e.message;
+    if (editing === mine) {
+      err.hidden = false;
+      err.textContent = e.message;
+    } else {
+      toast(`${mine.file}: ${e.message}`, "err", 8000);
+    }
   } finally {
-    editing.saving = false;
+    mine.saving = false;
     save.disabled = false;
+    act("editCancel").disabled = false;
     ta.readOnly = false;
   }
 }
@@ -281,6 +298,10 @@ function startEditor() {
     }
   });
   d.addEventListener("cancel", (e) => {          // Esc or Cancel: never lose an edit by accident
+    if (editing && editing.saving) {
+      e.preventDefault();
+      return;
+    }
     if (dirty() && !editing.discard) {
       e.preventDefault();
       editing.discard = true;
@@ -359,6 +380,7 @@ async function askCleanup() {
 }
 
 async function askNewEpisode(existing) {
+  if (stationZone === undefined && typeof loadList === "function") await loadList();
   let today;
   try {
     today = new Intl.DateTimeFormat("en-CA", { timeZone: stationZone }).format(new Date());   // YYYY-MM-DD
@@ -385,6 +407,8 @@ async function askNewEpisode(existing) {
 // Human in the loop, on the Air tab. Read once per visit to the tab (it measures each recording), and again after
 // an action or an approval.
 let approvalCache = null;
+const heard = new Set();          // checksums listened to on this page
+let shownSums = null;             // the checksums the card last showed, per episode
 
 function forgetApproval() {
   approvalCache = null;
@@ -414,6 +438,11 @@ async function approvalCard(box) {
     body.appendChild(el("div", "alert", a.error));
     return;
   }
+  const sums = a.parts.map((p) => p.sha256).join(",");
+  if (shownSums && shownSums.ep === ep && shownSums.sums !== sums) {
+    body.appendChild(el("div", "alert", "The recordings changed while this page was open. Listen again before approving."));
+  }
+  shownSums = { ep, sums };
   body.appendChild(el("p", "note-text", a.gate
     ? "On: upload sends only recordings a person approved here, checksum for checksum. A part recorded again needs approving again."
     : "Off ([air] human_in_the_loop in the config): upload doesn't wait for anyone. You can still approve, for the record."));
@@ -435,7 +464,10 @@ async function approvalCard(box) {
       const td = el("td", "right");
       const l = el("button", "btn sm", "Listen");
       l.type = "button";
-      l.addEventListener("click", () => openListen(p.part, p.source, "upload"));
+      l.addEventListener("click", () => {
+        heard.add(p.sha256);
+        openListen(p.part, p.source, "upload", p.sha256);
+      });
       td.appendChild(l);
       tr.appendChild(td);
       tb.appendChild(tr);
@@ -446,9 +478,12 @@ async function approvalCard(box) {
   if (a.parts.length && a.problem) {
     const flagged = a.parts.reduce((s, p) => s + (p.flags || 0), 0);
     const go = actButton("Approve for upload", async () => {
+      const unheard = a.parts.filter((p) => !heard.has(p.sha256)).map((p) => p.part);
       const yes = await askFirst("Approve these recordings?", [
         `You approve ${a.parts.length} recording${a.parts.length === 1 ? "" : "s"} for upload, exactly as they are now.`
-        + (flagged ? ` The ears flagged ${flagged} sentence${flagged === 1 ? "" : "s"}: listen first.` : ""),
+        + (flagged ? ` The ears flagged ${flagged} sentence${flagged === 1 ? "" : "s"}.` : ""),
+        unheard.length ? `Not listened to on this page as they are now: part${unheard.length === 1 ? "" : "s"} ${unheard.join(", ")}.`
+          : "You listened to each of them as they are now.",
         "Approving sends nothing: upload is the next step.",
       ], "Approve", "accent");
       if (!yes) return;

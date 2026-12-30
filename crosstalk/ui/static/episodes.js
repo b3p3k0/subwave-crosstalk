@@ -681,14 +681,15 @@ function length(sec) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function openListen(n, name, kind) {
+function openListen(n, name, kind, sha) {
   const d = $("listenDialog");
   const a = $("listenAudio");
   text("listenTitle", `Part ${n} · listen · ${longDate(view.ep)}`);
   text("listenNote", kind === "upload"
     ? `Playing ${name}: the very file upload would send.`
     : `Playing ${name || "the recording"} from this machine, as the recorder made it. The station levels uploads itself.`);
-  a.src = `/api/ui/part?episode=${encodeURIComponent(view.ep)}&part=${n}&kind=${kind === "upload" ? "upload" : "audio"}`;
+  a.src = `/api/ui/part?episode=${encodeURIComponent(view.ep)}&part=${n}&kind=${kind === "upload" ? "upload" : "audio"}`
+    + (sha ? `&sha256=${encodeURIComponent(sha)}` : "");
   d.showModal();
   a.play().catch(() => {});
 }
@@ -790,7 +791,10 @@ async function start() {
   const s = await startShell();
   if (s.show) showName = s.show;
   act("listenClose").addEventListener("click", () => $("listenDialog").close());
-  act("newEpisode").addEventListener("click", () => askNewEpisode(((list && list.episodes) || []).map((r) => r.episode)));
+  act("newEpisode").addEventListener("click", async () => {
+    if (!list) await loadList();
+    askNewEpisode(((list && list.episodes) || []).map((r) => r.episode));
+  });
   startActions((fin) => {        // an action ended, or a file was saved: read the folder again
     forgetApproval();
     if (fin && fin.action === "new" && fin.code === 0 && fin.episode) {

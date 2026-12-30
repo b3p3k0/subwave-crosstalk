@@ -132,11 +132,18 @@ class Jobs:
                 self._write(rec)
                 raise
             rec.update(pid=proc.pid, ticks=_start_ticks(proc.pid))
-            self.current, self.proc = rec, proc
             try:
                 self._write(rec)
-            except OSError:
-                pass                         # it runs and is watched either way; the record catches up at the end
+            except OSError as e:             # a run the record can't find after a restart is a run nobody sees
+                proc.kill()
+                proc.wait()
+                rec.update(ended=time.time(), code=None, note=f"stopped at once: couldn't record it ({e.strerror or e})")
+                try:
+                    self._write(rec)
+                except OSError:
+                    pass
+                raise
+            self.current, self.proc = rec, proc
         threading.Thread(target=self._wait, args=(rec, proc), daemon=True).start()
         return dict(rec)
 
@@ -169,12 +176,22 @@ class Jobs:
         a kill KILL_AFTER seconds later if it hasn't ended."""
         with self.lock:
             rec = self.current
-            if not rec or rec["name"] != name or rec.get("ended") or rec.get("cancelled"):
+            if not rec or rec["name"] != name or rec.get("ended"):
                 return False
             ours = self.proc is not None and self.proc.pid == rec.get("pid") and self.proc.poll() is None
             if not (ours or _alive(rec)):
                 return False
             pgid = rec["pid"]
+            if rec.get("cancelled"):
+                # A second Cancel: upload and clean up are tidying up on the station and are left to finish;
+                # anything else that hasn't stopped (or lost its kill timer to a restart of the page) is killed.
+                if rec.get("action") in NO_KILL:
+                    return False
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except OSError:
+                    return False
+                return True
             try:
                 os.killpg(pgid, signal.SIGINT)
             except OSError:
