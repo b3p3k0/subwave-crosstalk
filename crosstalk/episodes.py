@@ -5,6 +5,7 @@ left for the producer.
 Folders are named for their air date (YYYY-MM-DD), as `crosstalk new` makes them."""
 import contextvars
 import datetime as dt
+import fnmatch
 import json
 import os
 import re
@@ -62,10 +63,28 @@ def by_name(root, name):
     return p if p.is_dir() and not p.is_symlink() else None
 
 
+def _walk(ep, pattern):
+    """Paths under EP matching PATTERN (one fnmatch pattern per folder level), never entering a linked folder."""
+    level = [Path(ep)]
+    parts = pattern.split("/")
+    for i, part in enumerate(parts):
+        nxt = []
+        for d in level:
+            if d.is_symlink() or not d.is_dir():
+                continue
+            try:
+                names = sorted(os.listdir(d))[:1000]
+            except OSError:
+                continue
+            nxt.extend(d / n for n in names if fnmatch.fnmatchcase(n, part))
+        level = nxt
+    return level
+
+
 def _files(ep, pattern, n_parts, rx):
     """Parts 1..n_parts that have a regular file matching pattern; rx picks the part number from the path."""
     found = set()
-    for f in ep.glob(pattern):
+    for f in _walk(ep, pattern):
         m = rx.fullmatch(f.relative_to(ep).as_posix())
         if m and inside(ep, f) and 1 <= int(m.group(1)) <= n_parts:       # no link anywhere on the way
             found.add(int(m.group(1)))
@@ -150,6 +169,8 @@ def pipeline(ep, n_parts, rows, status):
 MAX_TEXT = 256 * 1024
 MAX_FILES = 40
 MAX_TAB_BYTES = 4 * 1024 * 1024     # all the files one tab reads, together
+MAX_NOTES_FILE = 16 * 1024 * 1024   # NOTES.md is read whole (about 8,000 page notes) or not at all
+MAX_NOTE_SHOWN = 4000
 _budget = contextvars.ContextVar("tab_budget", default=None)
 TAB_NAMES = ("plan", "facts", "drafts", "script", "review", "audio", "air", "sources")
 PLAN_NAME = re.compile(r"part([1-9]\d?)\.json", re.ASCII)
@@ -170,20 +191,18 @@ def inside(ep, f):
     return root in real.parents and real == Path(f).absolute() and Path(f).is_file()
 
 
-def read_text(ep, rel, limit=None, tail=False):
+def read_text(ep, rel, limit=None):
     """(text, truncated) for EP/REL, or None when it is missing, a link, or not a plain file. Inside a tab's
     read, every file also draws on the tab's byte budget; once it is spent, files come back empty and cut off,
-    and the tab says so. TAIL reads the last LIMIT bytes instead of the first."""
+    and the tab says so. Any file cut off inside a tab is reported too: a cut script can hide a tag."""
     limit = limit or MAX_TEXT
     left = _budget.get()
-    by_budget = False
     if left is not None:
         if left[0] <= 0:
             if not inside(ep, Path(ep) / rel):
                 return None
             left[1] = True
             return "", True
-        by_budget = left[0] < limit
         limit = min(limit, left[0])
     f = Path(ep) / rel
     if not inside(ep, f):
@@ -193,18 +212,13 @@ def read_text(ep, rel, limit=None, tail=False):
     except OSError:
         return None
     with os.fdopen(fd, "rb") as fh:
-        st = os.fstat(fh.fileno())
-        if not stat.S_ISREG(st.st_mode):
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
             return None
-        if tail and st.st_size > limit:
-            fh.seek(st.st_size - limit)
-            raw = b"\0" + fh.read(limit)          # one byte more than LIMIT: marks it as cut off
-            return raw[1:].decode("utf-8", errors="replace"), True
         raw = fh.read(limit + 1)
     if left is not None:
         left[0] -= len(raw[:limit])
-        if len(raw) > limit and by_budget:
-            left[1] = True                         # cut off by the tab's budget, not the file's own limit
+        if len(raw) > limit:
+            left[1] = True
     return raw[:limit].decode("utf-8", errors="replace"), len(raw) > limit
 
 
@@ -300,11 +314,13 @@ def tab(ep, name):
     token = _budget.set(left)
     try:
         out = _tab(Path(ep), name)
+        out["headline"] = headline(ep)
     finally:
         _budget.reset(token)
     if left[1]:
-        out["error"] = (f"This episode's files are bigger than one tab reads ({MAX_TAB_BYTES // (1024 * 1024)} MB), "
-                        "so what's shown here is incomplete: counts, 'not said' and missing tags can be wrong.")
+        out["error"] = (f"Some of this episode's files are bigger than the page reads ({MAX_TEXT // 1024} KB a file, "
+                        f"{MAX_TAB_BYTES // (1024 * 1024)} MB a tab), so what's shown here is incomplete: counts, "
+                        "'not said' and missing tags can be wrong.")
     return out
 
 
@@ -315,7 +331,9 @@ def _tab(ep, name):
             plan = p["plan"]
             sides = plan.get("sides") if isinstance(plan.get("sides"), dict) else {}
             panel = plan.get("panel") if isinstance(plan.get("panel"), list) else []
-            parts.append({"part": n, "error": p["error"], "minutes": plan.get("minutes"),
+            minutes = plan.get("minutes")
+            parts.append({"part": n, "error": p["error"],
+                          "minutes": minutes if isinstance(minutes, (int, float, str)) and not isinstance(minutes, bool) else None,
                           "panel": [str(x) for x in panel], "brief": str(plan.get("brief") or ""),
                           "sides": {str(k): str(v) for k, v in sides.items()}, "heard": str(plan.get("heard") or ""),
                           "facts": [{"id": i, "text": t} for i, t in plan_facts(plan)]})
@@ -455,8 +473,12 @@ def append_note(ep, entry):
 
 def read_notes(ep, limit=20):
     """The notes this page left in NOTES.md, newest first, with their text exactly as written."""
-    got = read_text(ep, "NOTES.md", 1024 * 1024, tail=True)     # the newest notes are at the end
-    if got is None:
+    token = _budget.set(None)           # notes have their own cap; a tab's budget would cut the newest off
+    try:
+        got = read_text(ep, "NOTES.md", MAX_NOTES_FILE)
+    finally:
+        _budget.reset(token)
+    if got is None or got[1]:           # read whole or not at all: a cut could split a note's block
         return []
     lines = got[0].splitlines()
     notes, i = [], 0
@@ -477,6 +499,7 @@ def read_notes(ep, limit=20):
             body.append(lines[k])
             k += 1
         if k < len(lines):               # a closed block only
-            notes.append({"at": h.group(1), "text": "\n".join(body)})
+            text = "\n".join(body)
+            notes.append({"at": h.group(1), "text": text[:MAX_NOTE_SHOWN] + ("…" if len(text) > MAX_NOTE_SHOWN else "")})
         i = k + 1
     return list(reversed(notes))[:limit]

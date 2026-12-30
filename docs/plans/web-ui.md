@@ -183,7 +183,10 @@ Built 2026-12-30. Read only: nothing on the page writes, and the reads never fol
 - **Safety**: file names come from fixed patterns; each file is opened without following links, must be a
   plain file inside the episode folder, and is cut off at 256 KB; at most 40 files of each kind (plans,
   scripts, drafts, review files, audio parts), and 4 MB across all of a tab's files, after which the tab says
-  it is incomplete. The Air tab reads the air folder's few files, each without links or pipes and capped at 4 MB. Markdown is drawn
+  it is incomplete (also when any one file was cut off). The title line is read within that budget. The Air tab
+  reads the air folder's few files, each without links or pipes and capped at 4 MB. NOTES.md is read whole, up
+  to 16 MB, or not at all (a cut could split a note); each note shows at most 4,000 characters. Only plain
+  values (text, numbers, true/false) from a file reach the page, and JSON never carries Infinity or NaN. Markdown is drawn
   by a small reader that makes headings, tables, lists and inline marks, never HTML or links. The sources
   marker's output path is never followed.
 - The page's JavaScript is checked in a browser (headless Chromium screenshots), not by automated tests.

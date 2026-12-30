@@ -12,7 +12,6 @@ import hmac
 import http.server
 import ipaddress
 import json
-import math
 import os
 import re
 import secrets
@@ -304,7 +303,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if isinstance(body, bytes):
             data = body
         elif ctype == "application/json":
-            data, ctype = json.dumps(finite(body)).encode(), "application/json; charset=utf-8"
+            data, ctype = to_json(body), "application/json; charset=utf-8"
         else:
             data = body.encode()
         self._headers(code, ctype, len(data), extra, cache)
@@ -540,6 +539,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return out
         h = st["holder"]
         out["airAt"] = self._air_at(ep.name, ac)
+        rows = [plain_values(r) for r in rows]
         for r in rows:
             r["hasScript"] = self._inside(ep, ep / "script" / f"part{r['part']}.txt")
             audio = self._audio_of(ep, r["part"])
@@ -547,8 +547,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             r["audioName"] = audio[0].name if audio else None
         out.update(parts=rows,
                    runner={"busy": h["what"] if h else None, "since": h["since"] if h else None, "stop": st["stop"]},
-                   activity=[{k: self._scrub(e[k]) if isinstance(e[k], str) else e[k] for k in EVENT_FIELDS if k in e}
-                             for e in st["events"][-30:]][::-1])
+                   activity=[{k: self._scrub(v) if isinstance(v, str) else v
+                              for k, v in plain_values(e, EVENT_FIELDS).items()} for e in st["events"][-30:]][::-1])
         try:
             out["pipeline"] = episodes.pipeline(ep, len(ac["times"]), rows, st)
         except OSError as e:
@@ -724,6 +724,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 st, rows, err = self._air_read(ep, ac)
                 out["error"] = err
                 if rows is not None:
+                    rows = [plain_values(r) for r in rows]
                     for r in rows:
                         audio = self._audio_of(ep, r["part"])
                         r["hasScript"] = self._inside(ep, ep / "script" / f"part{r['part']}.txt")
@@ -731,8 +732,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     h = st["holder"]
                     out.update(parts=rows, runner={"busy": h["what"] if h else None,
                                                    "since": h["since"] if h else None, "stop": st["stop"]},
-                               activity=[{k: self._scrub(e[k]) if isinstance(e[k], str) else e[k]
-                                          for k in EVENT_FIELDS if k in e} for e in st["events"][-60:]][::-1])
+                               activity=[{k: self._scrub(v) if isinstance(v, str) else v
+                                          for k, v in plain_values(e, EVENT_FIELDS).items()}
+                                         for e in st["events"][-60:]][::-1])
             else:
                 out.update(episodes.tab(ep, name))
                 if name == "audio":
@@ -803,15 +805,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._send(200, p.read_bytes(), TYPES[p.suffix], cache=cache)
 
 
-def finite(v):
-    """Infinity and NaN aren't JSON: a browser drops the whole answer. A file can hold 1e400, so they become null."""
-    if isinstance(v, float):
-        return v if math.isfinite(v) else None
-    if isinstance(v, dict):
-        return {k: finite(x) for k, x in v.items()}
-    if isinstance(v, (list, tuple)):
-        return [finite(x) for x in v]
-    return v
+def to_json(body):
+    """JSON a browser accepts. Infinity and NaN aren't JSON (a file can hold 1e400), so they become null, by a
+    round trip through the json module rather than a walk of our own. An answer that can't be sent at all
+    becomes an error the page can show."""
+    try:
+        return json.dumps(body, allow_nan=False).encode()
+    except ValueError:
+        pass
+    except RecursionError:
+        return json.dumps({"error": "this answer is nested too deeply to send"}).encode()
+    try:
+        return json.dumps(json.loads(json.dumps(body), parse_constant=lambda _: None), allow_nan=False).encode()
+    except (ValueError, RecursionError):
+        return json.dumps({"error": "this answer can't be sent as JSON"}).encode()
+
+
+def plain_values(d, keys=None):
+    """Only text, numbers, true/false and null from a record read off disk: nothing nested reaches the page."""
+    return {k: v for k, v in d.items() if (keys is None or k in keys)
+            and (v is None or isinstance(v, (str, int, float, bool)))}
 
 
 class Server(http.server.ThreadingHTTPServer):

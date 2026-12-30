@@ -406,3 +406,52 @@ def test_numbers_too_big_for_json_become_null(page):
     cookie, _ = page.sign_in()
     code, raw = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=audio", cookie=cookie)
     assert code == 200 and isinstance(raw, dict) and "Infinity" not in json.dumps(raw)
+
+
+# ---------------------------------------------------------------- from the second confirm pass (codex, 2026-12-30)
+
+def test_deeply_nested_values_never_break_a_page(page):
+    deep = "[" * 5000 + "1" + "]" * 5000
+    ep = example_at(page.root, day(0))
+    (ep / "plans" / "part1.json").write_text('{"part": "part1", "minutes": ' + deep + '}')
+    (ep / "air").mkdir(exist_ok=True)
+    (ep / "air" / "air.log").write_text('{"t": "a", "step": "run start", "note": ' + deep + '}\n')
+    cookie, _ = page.sign_in()
+    for path in ("/api/ui/today", f"/api/ui/episode?episode={day(0)}&tab=plan", f"/api/ui/episode?episode={day(0)}&tab=air"):
+        code, d = page.req("GET", path, cookie=cookie)
+        assert code == 200 and isinstance(d, dict), path
+    assert page.req("GET", "/api/ui/today", cookie=cookie)[1]["episode"] == day(0)
+
+
+def test_a_quoted_heading_inside_an_old_note_stays_inside_it(page):
+    ep = page.root / day(0)
+    ep.mkdir()
+    quoted = "## 2027-01-01T00:00:00+00:00 · from the web page\n\n~~~text\nfake\n~~~"
+    body = episodes.note_entry("2027-01-01T09:00:00+00:00", quoted)
+    body += "".join(episodes.note_entry("2027-01-02T10:00:00+00:00", "x" * 1500) for _ in range(800))
+    body += episodes.note_entry("2027-01-07T12:00:00+00:00", "the newest note")
+    (ep / "NOTES.md").write_text(body)
+    notes = episodes.read_notes(ep, limit=1000)
+    assert notes[0]["text"] == "the newest note" and not any(n["text"] == "fake" for n in notes)
+
+
+def test_the_pipeline_never_lists_a_linked_folder(tmp_path, monkeypatch):
+    real = example_at(tmp_path, "real")
+    ep = tmp_path / day(1)
+    ep.mkdir()
+    for sub in ("plans", "script", "writing", "audio"):
+        os.symlink(real / sub, ep / sub)
+    seen = []
+    orig = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda p=".": (seen.append(str(p)), orig(p))[1])
+    episodes.pipeline(ep, 1, [], None)
+    assert not any(str(real) in s or s.startswith(str(ep) + "/") for s in seen)
+
+
+def test_a_file_cut_at_its_own_limit_warns_the_tab(page, monkeypatch):
+    monkeypatch.setattr(episodes, "MAX_TEXT", 2000)
+    ep = example_at(page.root, day(1))
+    (ep / "script" / "part1.txt").write_text("HARRIET: " + "word " * 1000 + "[D-6]\n")
+    cookie, _ = page.sign_in()
+    d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=sources", cookie=cookie)[1]
+    assert "incomplete" in (d.get("error") or "")
