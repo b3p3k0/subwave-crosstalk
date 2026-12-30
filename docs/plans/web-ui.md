@@ -112,7 +112,7 @@ and can stop it; taking over from an agent comes later, if at all.
 | U3 | **Episodes**, read-only: the list (next to air on top, then later ones; aired ones after, newest first) and each episode's tabs (plan, facts, drafts, script, second opinion, audio, air, sources page) | Every tab reads the example episode. Built 2026-12-30 |
 | U4 | **Outlets**: preferred and banned lists in one file, a Preferred only switch, and a check that marks facts citing a banned outlet (or, with Preferred only, no preferred one). `AGENTS.md` tells the producer to read the file first. **Seen in research**: outlets cited lately that are on neither list, each expandable to the facts it supplied (episode, fact, what it said, other sources for it, whether it aired), with Prefer and Ban (maintainer, 2026-12-29) | The check works from the CLI and the page. Built 2026-12-30 |
 | U5 | **Pre-production actions**: new episode, a plain text editor for plans and scripts, write, record, upload, dry run, clean up, sources page, each as its CLI command with its output; the Human in the loop gate | Each action runs its CLI command; a test station shows the result; nothing is pressed. Built 2026-12-30 |
-| U6 | **Setup**: the station checklist in README order, pairing, cast | A new user can go from an empty config to a passing check in the page |
+| U6 | **Setup**: the station checklist in README order, pairing, cast | A new user can go from an empty config to a passing check in the page. Built 2026-12-30 |
 | U7 | Docs (README, REFERENCE, TESTING, NOTICE), a second model's review of the whole, then the merge (the maintainer's call) | No Blocker or Required left |
 
 Review: each card is reviewed by a model from a different vendor before the next card starts.
@@ -274,7 +274,7 @@ it; if a cancelled upload's undo is refused by the station and the disk refuses 
 and STOP is the last resort; Human in the loop is a step in the workflow, not a lock; secrets shorter than six
 characters are not redacted.
 
-### U6 in detail (mockup agreed 2026-12-30; all five picks kept)
+### U6 in detail (built 2026-12-30; all five picks kept)
 
 - **One page, `/setup`**, in the README's order: this machine, the config, logins, hosts, station setup, check. Each
   step says what it checks, how the page knows, and how to fix it; a count of steps ready shows in the nav.
@@ -292,6 +292,31 @@ characters are not redacted.
   banter off, maximum track length) is listed as the person's step, with a link to the station admin. No ticks: the
   page doesn't pretend to know.
 - **Check:** `crosstalk check` and `crosstalk air check` through the U5 action runner; `air ids` lists show and persona ids.
+
+Built as drawn, with these rules from the first review:
+
+- **Where logins go is not the page's to change.** Once a config has loaded, a save from the page that changes
+  `station.api`, `station.token_file`, `station.air_token_file`, `station.admin_env_file`, `station.allow_plain_http`,
+  `writer.url`, `writer.api_key_env` or `ui.password_file` is refused; a person changes those in a text editor and the
+  page reads the file again. A config holding a login (a `user:password@` URL, or a known secret) is neither shown nor
+  saved. Notes and house rules are `.md` or `.txt` inside the config's folder, never a login file, never under
+  `ui-jobs/`, `check-voices/` or `secrets/`.
+- **The config is read again when its file changes.** A config that doesn't load leaves the last good one in use, with
+  the problem on Setup. A reload that names a different page password file stays a problem until the page restarts.
+- **What only the station knows comes from reports.** `check --report` and `air check --report` write private JSON
+  naming their run (`CROSSTALK_JOB`) and the config they ran on (a fingerprint). Setup believes a report only when it
+  names the latest run, is complete, matches the config as it is now, and the run exited 0. The Episodes page's air
+  check writes the same report.
+
+Known limits, accepted:
+
+- In Setup-only mode (no config has loaded yet) every key can be edited, the login settings included: there is no
+  last good config to hold them to.
+- Two reads of the page's state within one request can straddle a reload; the commands read the config file
+  themselves, so what runs is always one version of it.
+- Runs are ordered by the machine's clock: a clock set backwards can make an older run look newest.
+- A note edited on the page can still be replaced by a write from elsewhere in the milliseconds between the version
+  check and the rename (as for episode files).
 
 ## Later slices (not planned yet)
 

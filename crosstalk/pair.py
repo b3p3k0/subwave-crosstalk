@@ -34,8 +34,9 @@ def main(argv=None):
     config._check_transport(cfg)
     code = getpass.getpass("pairing code (6 digits, not shown): ").strip() if sys.stdin.isatty() \
         else sys.stdin.readline().strip()
-    if not re.fullmatch(r"\d{6}", code):
+    if not re.fullmatch(r"[0-9]{6}", code):
         raise SystemExit("a pairing code is six digits")
+    http.register_secret(code)        # a station error that echoes the code never shows it
     name = a.name or f"crosstalk-{a.kind}"
     res = http.call_json("POST", cfg["station"]["api"].rstrip("/") + "/pair", {"code": code, "name": name}, timeout=20)
     token = (res or {}).get("token")

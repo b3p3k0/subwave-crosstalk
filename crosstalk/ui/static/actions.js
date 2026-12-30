@@ -214,7 +214,8 @@ let editing = null;
 let editTicket = 0;           // the newest editor asked for; an older answer arriving late is dropped
 
 async function openEditor(file, opts = {}) {
-  const ep = view.ep;                 // the episode asked about, whatever the page shows by the time it answers
+  const setup = !!opts.setup;         // Setup's files: the config, a character note, the house rules
+  const ep = setup ? null : view.ep;  // the episode asked about, whatever the page shows by the time it answers
   if (editing && editing.saving) {
     toast("A save is still on its way: wait a moment.", "err");
     return;
@@ -222,7 +223,8 @@ async function openEditor(file, opts = {}) {
   const ticket = ++editTicket;
   let f;
   try {
-    f = await api(`/api/ui/file?episode=${encodeURIComponent(ep)}&file=${encodeURIComponent(file)}`);
+    f = await api(setup ? `/api/ui/setup/file?file=${encodeURIComponent(file)}`
+                        : `/api/ui/file?episode=${encodeURIComponent(ep)}&file=${encodeURIComponent(file)}`);
   } catch (e) {
     if (ticket === editTicket) toast(e.message, "err", 8000);
     return;
@@ -230,16 +232,23 @@ async function openEditor(file, opts = {}) {
   if (ticket !== editTicket || (editing && editing.saving)) return;
   const d = $("editDialog");
   const ta = $("editText");
-  editing = { ep, file, version: f.version, start: opts.text != null ? null : f.text, max: f.maxBytes,
+  editing = { ep, file, setup, version: f.version, start: opts.text != null ? null : f.text, max: f.maxBytes,
               discard: false, saving: false };
   ta.value = opts.text != null ? opts.text : f.text;
-  text("editTitle", `${opts.title || "Edit"} · ${shortDate(ep)} · ${file}`);
+  text("editTitle", setup ? `${opts.title || "Edit"} · ${f.name}` : `${opts.title || "Edit"} · ${shortDate(ep)} · ${file}`);
   const notes = [];
   if (!f.exists) notes.push("A new file: Save makes it.");
   if (opts.note) notes.push(opts.note);
   if (opts.text != null && f.exists) notes.push(`Saving replaces what ${file} holds now.`);
-  if (file.endsWith(".json")) notes.push("A plan is JSON: part, minutes, panel, brief, sides, heard, facts.");
-  notes.push("The producer may be working on this file too: if it changes while you edit, Save says so and keeps it.");
+  if (setup && file === "config") {
+    notes.push("This is the config file itself, comments and all. A save that isn't TOML is refused; one the kit "
+               + "can't load is saved, and Setup shows what's wrong.");
+  } else if (setup) {
+    notes.push("If this file changes on disk while you edit, Save says so and keeps it.");
+  } else {
+    if (file.endsWith(".json")) notes.push("A plan is JSON: part, minutes, panel, brief, sides, heard, facts.");
+    notes.push("The producer may be working on this file too: if it changes while you edit, Save says so and keeps it.");
+  }
   text("editNote", notes.join(" "));
   $("editError").hidden = true;
   sizeNote();
@@ -268,13 +277,14 @@ async function saveEditor() {
   act("editCancel").disabled = true;
   ta.readOnly = true;            // what is saved is what is on screen
   try {
-    const r = await api("/api/ui/file", { method: "POST", body: JSON.stringify({
-      episode: mine.ep, file: mine.file, text: sent, version: mine.version }) });
+    const r = await api(mine.setup ? "/api/ui/setup/file" : "/api/ui/file", { method: "POST", body: JSON.stringify(
+      mine.setup ? { file: mine.file, text: sent, version: mine.version }
+                 : { episode: mine.ep, file: mine.file, text: sent, version: mine.version }) });
     mine.version = r.version;
     mine.start = sent;
     mine.saving = false;
     if (editing === mine) $("editDialog").close();
-    toast(r.message);
+    toast(r.message, r.problem ? "err" : "ok", r.problem ? 12000 : 4000);
     if (jobDone) jobDone(null);
   } catch (e) {
     if (editing === mine) {

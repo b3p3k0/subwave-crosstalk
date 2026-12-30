@@ -22,11 +22,12 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import urllib.parse
 from pathlib import Path
 
 from .. import air, config, episodes, outlets, http as kit_http
-from . import editor, jobs as ui_jobs
+from . import editor, jobs as ui_jobs, setup as ui_setup
 
 STATIC = Path(__file__).resolve().parent / "static"
 DEFAULT_LISTEN = "127.0.0.1:8740"
@@ -49,6 +50,16 @@ PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Fo
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml",
          ".txt": "text/plain; charset=utf-8"}
+SETUP_ONLY_GET = {"/api/ui/session", "/api/ui/setup", "/api/ui/setup/file"}
+SETUP_ONLY_POST = {"/api/ui/setup/file", "/api/ui/setup/start"}
+# Where the kit sends its logins, and which secrets it sends. Once a config has loaded, the page doesn't change
+# these: a person does, in a text editor on this machine. The page could otherwise point the station's tokens at
+# a server of its choosing.
+BINDINGS = ("station.api", "station.token_file", "station.air_token_file", "station.admin_env_file",
+            "station.allow_plain_http", "writer.url", "writer.api_key_env", "ui.password_file")
+URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s\"'@]*:[^/\s\"'@]*@")
+CONFIG_ERRORS = (SystemExit, OSError, ValueError, TypeError, AttributeError)
+SETUP_ACTIONS = ("selfcheck", "say", "aircheck", "ids", "pair")
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 
@@ -215,9 +226,15 @@ def ensure_password(path):
 # ---------------------------------------------------------------- the server
 
 class State:
-    def __init__(self, cfg, host, port, need_login, stored_hash, allowed_hosts, episodes_root=None):
+    def __init__(self, cfg, host, port, need_login, stored_hash, allowed_hosts, episodes_root=None, problem=None,
+                 password_path=None):
         self.cfg = cfg
+        self.password_path = password_path        # the page's password, chosen at start: a reload never moves it
+        self.episodes_given = episodes_root       # --episodes: fixed; otherwise it follows the config
         self.episodes = episodes_root or episodes.root_of(cfg)
+        self.setup_only = problem is not None    # started without a config that loads: Setup only, till one does
+        self.config_problem = problem
+        self.cfg_stamp = config_stamp(cfg.get("_path"))
         self.host, self.port = host, port
         self.loopback = is_loopback(host)
         self.need_login = need_login
@@ -235,6 +252,29 @@ class State:
         self.plain_lan = not self.loopback   # no TLS here: off this machine, everything travels in the clear
         self.secrets_seen = set()
         self.jobs = ui_jobs.Jobs(cfg, scrub=self.scrub_secrets)
+
+    def refresh(self):
+        """Read the config again when its file has changed. A config that doesn't load leaves the last good one
+        in use (or Setup only, if none ever loaded), with the problem shown on Setup."""
+        path = self.cfg.get("_path")
+        stamp = config_stamp(path)
+        if not path or stamp == self.cfg_stamp:
+            return
+        with self.lock:
+            if stamp == self.cfg_stamp:
+                return
+            try:            # everything worked out before anything is published
+                new = config.load(path)
+                eps = self.episodes_given or episodes.root_of(new)
+                pw = password_file(new)
+                if self.password_path and os.path.abspath(pw) != os.path.abspath(self.password_path):
+                    raise config.ConfigError(f"[ui] password_file now names {pw}, not the password this page started "
+                                             "with: restart crosstalk ui to use it")
+            except CONFIG_ERRORS as e:
+                self.config_problem, self.cfg_stamp = str(e) or type(e).__name__, stamp
+                return
+            self.cfg, self.episodes, self.config_problem, self.setup_only = new, eps, None, False
+            self.cfg_stamp = stamp           # last: a request that sees the new stamp also sees the new config
 
     def secrets(self):
         """The station and writer secrets this machine holds, so a command's output never carries one to the page."""
@@ -419,6 +459,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self._path()
         if path is None:
             return self._error(400, "could not read the request")
+        self.st.refresh()
+        if self.st.setup_only and path in ("/", "/episodes", "/outlets") and self._signed_in():
+            return self._redirect("/setup")
+        if self.st.setup_only and path.startswith("/api/ui/") and path not in SETUP_ONLY_GET:
+            return self._error(409, "set up first: the config doesn't load yet (see Setup)")
+        if path == "/setup":
+            return self._page("setup.html" if self._signed_in() else "signin.html")
         if path == "/":
             return self._page("index.html" if self._signed_in() else "signin.html")
         if path == "/episodes":
@@ -436,7 +483,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "station": self.st.cfg.get("station", {}).get("name") or ""}
             if s:
                 out.update(csrf=s["csrf"], version=self.st.version,
-                           show=self.st.cfg.get("show", {}).get("name") or "", stationAdmin=self._station_admin())
+                           show=self.st.cfg.get("show", {}).get("name") or "", stationAdmin=self._station_admin(),
+                           setup=ui_setup.summary(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem,
+                                                  self.st.setup_only))
             return self._send(200, out)
         if path == "/api/ui/station":
             return self._station()
@@ -458,6 +507,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._file()
         if path == "/api/ui/approval":
             return self._approval()
+        if path == "/api/ui/setup":
+            return self._setup()
+        if path == "/api/ui/setup/file":
+            return self._setup_file()
+        if path == "/api/ui/take":
+            return self._take()
         return self._error(404, "not found")
 
     def do_POST(self):
@@ -467,7 +522,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(403, "this request did not come from this page")
         path = self._path()
         try:
-            body = self._body(MAX_EDIT_BODY if path == "/api/ui/file" else MAX_BODY)
+            body = self._body(MAX_EDIT_BODY if path in ("/api/ui/file", "/api/ui/setup/file") else MAX_BODY)
         except (ValueError, UnicodeDecodeError, OSError):
             return self._error(400, "could not read the request")
         if path == "/api/ui/signin":
@@ -481,6 +536,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/ui/signout":
             self.st.drop(self._cookie())
             return self._send(200, {"ok": True}, extra=self._set_cookie("", 0))
+        self.st.refresh()
+        if self.st.setup_only and path not in SETUP_ONLY_POST:
+            return self._error(409, "set up first: the config doesn't load yet (see Setup)")
+        if path == "/api/ui/setup/file":
+            return self._setup_save(body)
+        if path == "/api/ui/setup/start":
+            return self._setup_start()
         if path == "/api/ui/stop":
             return self._stop(body)
         if path == "/api/ui/note":
@@ -688,12 +750,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(404, "no recording for this part yet")
         return self._stream(found[0], found[1])
 
-    def _stream(self, f, ctype):
-        """Send a file in chunks: never the whole recording in memory, and no body for HEAD."""
-        try:
-            fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError:
-            return self._error(404, "no recording for this part yet")
+    def _stream(self, f, ctype, fd=None):
+        """Send a file in chunks: never the whole recording in memory, and no body for HEAD. FD: one already open."""
+        if fd is None:
+            try:
+                fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                return self._error(404, "no recording for this part yet")
         with os.fdopen(fd, "rb") as fh:
             st = os.fstat(fh.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_AUDIO:     # checked on what was opened
@@ -1037,6 +1100,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if body.get("fromExample") is True:
                 args.append("--from-example")
             return action, f"New episode {day}", args, day, False
+        if action in SETUP_ACTIONS:
+            return self._setup_command(action, body)
         ep = self._episode(body)
         if not ep:
             raise LookupError("no such episode")
@@ -1085,7 +1150,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if body.get("noAudio") is True:
                 args.append("--no-audio")
             return action, "Make the sources page", args, ep.name, True
-        simple = {"check": ("Check the station", ["air", "check"]),
+        simple = {"check": ("Check the station", ["air", "check", "--report", self._report("aircheck")]),
                   "upload": ("Upload", ["air", "upload", ep]),
                   "dryrun": ("Dry run", ["air", "run", ep, "--dry-run"]),
                   "cleanup": ("Clean up", ["air", "cleanup", ep])}
@@ -1097,15 +1162,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return action, label, args, ep.name, True
         raise ValueError("no such action")
 
+    def _report(self, which):
+        self.st.jobs._folder()            # OSError (a linked ui-jobs/): refused as a conflict, like the run itself
+        return ui_setup.report_path(self._root(), which)
+
+    def _setup_command(self, action, body):
+        """Setup's actions: the kit's check (and a test line), air check, the station's ids, pairing a token."""
+        report = self._report
+        if action == "selfcheck":
+            return action, "Check", ["check", "--report", report("check")], "", True
+        if action == "say":
+            line = ui_setup.check_line(body.get("line"))
+            # --say=LINE, so a line that starts with a dash is still the line and never an option
+            return action, "Record a test line", ["check", f"--say={line}", "--report", report("check")], "", True
+        if action == "aircheck":
+            return action, "Air check", ["air", "check", "--report", report("aircheck")], "", True
+        if action == "ids":
+            return action, "List show and persona ids", ["air", "ids"], "", True
+        kind, code = body.get("kind"), body.get("code")
+        if kind not in ("prep", "air"):
+            raise ValueError("pair which token: prep or air?")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            raise ValueError("a pairing code is six digits")
+        row = ui_setup.login(self.st.cfg, kind)
+        if not row["canPair"]:
+            raise ValueError(f"nothing to pair: {row['state']}")
+        return action, f"Pair the {kind} token", ["pair", kind], "", True, code
+
     def _action(self, body):
         try:
-            action, label, args, ep, with_config = self._command(body)
+            action, label, args, ep, with_config, *code = self._command(body)
         except LookupError as e:
             return self._error(404, str(e))
         except ValueError as e:
             return self._error(400, self._plain(e))
+        except OSError as e:
+            return self._error(409, f"couldn't start it: {self._plain(e)}")
         try:
-            rec = self.st.jobs.start(action, label, args, ep, with_config)
+            rec = self.st.jobs.start(action, label, args, ep, with_config, stdin_text=code[0] if code else None)
         except ui_jobs.Busy as e:
             return self._error(409, str(e))
         except OSError as e:
@@ -1226,6 +1320,130 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(409, self._plain(e))
         return self._send(200, {"ok": True, "message": f"Approved {len(seen)} recording(s) for upload."})
 
+    # -- Setup (ui/setup.py)
+
+    def _root(self):
+        return Path(self.st.cfg["_root"])
+
+    def _redirect(self, where):
+        self._headers(303, "text/plain; charset=utf-8", 0, {"Location": where})
+
+    def _setup(self):
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        g = ui_setup.gather(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem, self.st.setup_only)
+        g["stationAdmin"] = None if self.st.setup_only else self._station_admin()
+        g["stationName"] = (self.st.cfg.get("station") or {}).get("name") or ""
+        return self._send(200, json.loads(self.st.scrub_secrets(json.dumps(g))))
+
+    def _setup_target(self, which):
+        """(folder, file inside it, label, check) for a file Setup edits: the config, a character note, the house
+        rules. Notes and rules are edited here only when they sit inside the config's folder."""
+        cfg = self.st.cfg
+        if which == "config":
+            p = Path(cfg["_path"])
+            return p.parent, p.name, p.name, ui_setup.check_toml
+        if which == "rules":
+            rel, label = (cfg.get("show") or {}).get("house_rules_file"), "house rules"
+        elif isinstance(which, str) and which.startswith("note:"):
+            host = (cfg.get("cast") or {}).get(which[5:])
+            if not isinstance(host, dict):
+                raise LookupError("no such host")
+            rel, label = host.get("soul_file"), f"character note {which[5:]}"
+        else:
+            raise LookupError("not a file Setup edits")
+        inside = ui_setup.inside(cfg, rel)
+        if not inside:
+            raise ValueError(f"the {label} isn't set, or isn't inside the config's folder: edit it in a text editor")
+        return self._root(), inside, label, None
+
+    def _no_logins_in(self, text):
+        """The page never shows or takes a config with a login in it: a user:password in a URL, or a secret."""
+        if URL_LOGIN.search(text) or any(s in text for s in self.st.secrets()):
+            raise ValueError("this config has a login in it (a user:password in a URL, or a token): the page won't "
+                             "show or save it. Move the login to its own file and edit the config in a text editor")
+
+    def _config_check(self, text):
+        """A save of the config: TOML, no login in it, and (once a config has loaded) the same login settings."""
+        ui_setup.check_toml(text)
+        self._no_logins_in(text)
+        if self.st.setup_only:
+            return
+        new = tomllib.loads(text)
+        for key in BINDINGS:
+            if ui_setup.value_of(new, key) != ui_setup.value_of(self.st.cfg, key):
+                raise ValueError(f"{key} says where the kit sends its logins, or which: the page doesn't change it. "
+                                 "Edit it in a text editor on this machine; the page picks it up")
+
+    def _setup_file(self):
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        which = self._query("file")
+        try:
+            root, rel, label, _ = self._setup_target(which)
+            text, version = editor.read_in(root, rel)
+            if which == "config" and text:
+                self._no_logins_in(text)
+        except LookupError as e:
+            return self._error(404, str(e))
+        except ValueError as e:
+            return self._error(409, self._plain(e))
+        return self._send(200, {"file": which, "name": rel, "label": label, "text": text or "", "version": version,
+                                "exists": version is not None, "maxBytes": editor.MAX_EDIT})
+
+    def _setup_save(self, body):
+        which = body.get("file")
+        version = body.get("version")
+        if version is not None and not isinstance(version, str):
+            return self._error(400, "bad version")
+        try:
+            root, rel, label, check = self._setup_target(which)
+            if which == "config":
+                check = self._config_check
+            new = editor.save_in(root, rel, body.get("text"), version, check)
+        except LookupError as e:
+            return self._error(404, str(e))
+        except editor.Conflict as e:
+            return self._error(409, str(e))
+        except ValueError as e:
+            return self._error(400, self._plain(e))
+        except OSError as e:
+            return self._error(409, f"couldn't save: {self._plain(e)}")
+        problem = None
+        if which == "config":
+            problem = ui_setup.load_problem(self.st.cfg["_path"])
+            self.st.refresh()
+            problem = problem or self.st.config_problem      # it loads, but the page can't take it (a new password file)
+        msg = f"Saved {rel}." if not problem else f"Saved {rel}, but the kit can't load it: {problem}"
+        return self._send(200, {"ok": True, "version": new, "message": self._plain(msg), "problem": problem})
+
+    def _setup_start(self):
+        p = Path(self.st.cfg["_path"])
+        if os.path.lexists(p):
+            return self._error(409, f"{p.name} exists already: edit it instead")
+        if not p.parent.is_dir():
+            return self._error(409, f"the folder for {p.name} doesn't exist")
+        try:
+            text = ui_setup.EXAMPLE.read_text(encoding="utf-8")
+            editor.save_in(p.parent, p.name, text, None, ui_setup.check_toml, create_dirs=False)
+        except editor.Conflict:
+            return self._error(409, f"{p.name} exists already: edit it instead")
+        except (OSError, ValueError) as e:
+            return self._error(409, f"couldn't copy the example: {self._plain(e)}")
+        self.st.refresh()
+        return self._send(200, {"ok": True, "message": f"Copied the example to {p.name}: now make it yours."})
+
+    def _take(self):
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        tag = self._query("tag")
+        if tag not in (self.st.cfg.get("cast") or {}):
+            return self._error(404, "no such host")
+        fd = ui_setup.open_take(self._root(), tag)
+        if fd is None:
+            return self._error(404, "no test line for this host yet: Record a test line first")
+        return self._stream(None, "audio/wav", fd)
+
     def _page(self, name):
         html = (STATIC / name).read_bytes().replace(b"?v=dev", f"?v={self.st.asset_tag}".encode())
         return self._send(200, html, TYPES[".html"])
@@ -1298,9 +1516,18 @@ class Server(http.server.ThreadingHTTPServer):
             self._slots.release()
 
 
-def make_server(cfg, host, port, allowed_hosts=(), episodes_root=None):
-    stored = ensure_password(password_file(cfg))
-    st = State(cfg, host, port, True, stored, allowed_hosts, episodes_root)
+def config_stamp(path):
+    try:
+        s = os.stat(path)
+    except (OSError, TypeError):
+        return None
+    return s.st_mtime_ns, s.st_size, s.st_ino
+
+
+def make_server(cfg, host, port, allowed_hosts=(), episodes_root=None, problem=None):
+    pw = password_file(cfg)
+    stored = ensure_password(pw)
+    st = State(cfg, host, port, True, stored, allowed_hosts, episodes_root, problem, pw)
     handler = type("BoundHandler", (Handler,), {"st": st})
     srv = Server(host, port, handler)
     st.port = srv.server_address[1]          # the real port, when 0 asked for any free one
@@ -1318,12 +1545,22 @@ def main(argv=None):
                     help="the folder of date folders (default: [ui] episodes in the config, else episodes/ beside it)")
     ap.add_argument("--config")
     a = ap.parse_args(argv)
-    cfg = config.load(a.config)
+    path = Path(a.config or os.environ.get("CROSSTALK_CONFIG") or config.DEFAULT_PATH).resolve()
+    problem = None
+    try:
+        cfg = config.load(path)
+        episodes.root_of(cfg)
+    except CONFIG_ERRORS as e:
+        # Start anyway, with Setup only: it can make the config from the example, or show what's wrong with it.
+        cfg, problem = {"_root": path.parent, "_path": path}, str(e) or "the config doesn't load"
     if a.reset_password:
         new_password(password_file(cfg))
         return 0
     host, port = parse_listen(a.listen)
-    srv, st = make_server(cfg, host, port, a.allow_host, episodes.root_of(cfg, a.episodes))
+    given = Path(a.episodes).expanduser().resolve() if a.episodes else None
+    srv, st = make_server(cfg, host, port, a.allow_host, given, problem)
+    if problem:
+        print(f"crosstalk ui: {problem}\n  Starting with Setup only, until the config loads.", file=sys.stderr)
     if is_wildcard(host):
         print(f"crosstalk ui: listening on every address of this machine, port {st.port}: open "
               f"http://<this machine's address>:{st.port}/", file=sys.stderr)

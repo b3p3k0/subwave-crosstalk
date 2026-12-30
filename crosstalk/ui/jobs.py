@@ -112,16 +112,17 @@ class Jobs:
 
     # -- running
 
-    def start(self, action, label, args, episode="", config=True):
+    def start(self, action, label, args, episode="", config=True, stdin_text=None):
         """Run `python3 -m crosstalk ARGS [--config PATH]` in the config's folder. Raises Busy when an action
-        is already running."""
+        is already running. STDIN_TEXT (a pairing code) goes to the command's standard input: never on its
+        command line, in its record or in its log."""
         with self.lock:
             if self.current and not self.current.get("ended"):
                 raise Busy(f"{self.current['label']} is still running: wait for it, or cancel it")
             now = dt.datetime.now()
             name = f"{now:%Y%m%d-%H%M%S}-{now.microsecond // 1000:03d}-{action}"
             argv = self._argv(args, config)
-            env = dict(os.environ, PYTHONUNBUFFERED="1",
+            env = dict(os.environ, PYTHONUNBUFFERED="1", CROSSTALK_JOB=name,     # a report names the run it belongs to
                        PYTHONPATH=os.pathsep.join(x for x in (str(KIT), os.environ.get("PYTHONPATH")) if x))
             rec = {"name": name, "action": action, "label": label, "episode": episode,
                    "command": self.shown(argv), "started": time.time(), "ended": None, "code": None,
@@ -130,8 +131,19 @@ class Jobs:
             try:
                 fd = os.open(self.dir / f"{name}.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
                 with os.fdopen(fd, "wb") as log:
-                    proc = subprocess.Popen(argv, cwd=self.root, stdin=subprocess.DEVNULL, stdout=log,
-                                            stderr=subprocess.STDOUT, env=env, start_new_session=True)
+                    proc = subprocess.Popen(argv, cwd=self.root,
+                                            stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE,
+                                            stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+                if stdin_text is not None:
+                    try:
+                        proc.stdin.write(stdin_text.encode() + b"\n")
+                    except OSError:
+                        pass                 # it ended already: its log says why
+                    finally:
+                        try:
+                            proc.stdin.close()
+                        except OSError:
+                            pass
             except OSError as e:
                 rec.update(ended=time.time(), note=f"couldn't start: {e.strerror or e}")
                 self._write(rec)
@@ -314,6 +326,17 @@ class Jobs:
     def running(self):
         with self.lock:
             return dict(self.current) if self.current and not self.current.get("ended") else None
+
+    def latest(self, actions):
+        """The newest record of any of ACTIONS, or None."""
+        if self.dir.is_symlink() or not self.dir.is_dir():
+            return None
+        for n in sorted((p.stem for p in self.dir.glob("*.json") if NAME.fullmatch(p.stem)), reverse=True):
+            if n.rsplit("-", 1)[-1] in actions:
+                rec = self.record(n)
+                if rec and rec.get("action") in actions:
+                    return rec
+        return None
 
     def history(self, episode=None, limit=MAX_HISTORY):
         if self.dir.is_symlink() or not self.dir.is_dir():

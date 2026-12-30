@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Read the config and reach every service it names. Changes nothing.
 
-  python3 -m crosstalk check [--config PATH] [--say "A short test line."]
+  python3 -m crosstalk check [--config PATH] [--say "A short test line."] [--report FILE]
 
 With --say, renders the line in every host's voice into ./check-voices/ for a listen.
+With --report, also writes each result to FILE as JSON (the web page's Setup reads it).
 """
 import argparse
 import json
 import os
+import secrets
 import shutil
+import time
 from pathlib import Path
 
 from . import config, http
@@ -26,9 +29,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="crosstalk check")
     ap.add_argument("--config", default=None)
     ap.add_argument("--say", default=None)
+    ap.add_argument("--report", default=None)
     a = ap.parse_args(argv)
     cfg = config.load(a.config)
+    started = time.time()
     rows = []
+    hosts = {tag: {"persona": http.redact(h.get("persona") or ""), "on_station": None, "engine": None, "voice": None, "ok": None,
+                   "detail": ""} for tag, h in cfg["cast"].items()}
     rows.append(("ffmpeg", "ok" if shutil.which("ffmpeg") and shutil.which("ffprobe") else "FAIL: install ffmpeg"))
     for tag, host in cfg["cast"].items():
         f = host.get("soul_file")
@@ -44,25 +51,38 @@ def main(argv=None):
         from .subwave import Subwave
         station = Subwave(cfg)
         h = station.health()
-        rows.append(("station API", f"ok ({json.dumps(h)[:60]})"))
+        rows.append(("station API", f"ok ({http.redact(json.dumps(h))[:60]})"))
     except SystemExit as e:
-        rows.append(("station login", f"FAIL: {e}"))
+        rows.append(("station login", f"FAIL: {http.redact(e)}"))
     except Exception as e:
-        rows.append(("station API", f"FAIL: {str(e)[:100]}"))
+        rows.append(("station API", f"FAIL: {http.redact(e)[:100]}"))
         station = None
 
     from .voices import Voices
     voices = None
     try:
         voices = Voices(cfg, station)
+        known = None
+        if voices.backend == "subwave":
+            try:
+                known = set(station.personas())
+            except Exception:
+                pass
         for tag in cfg["cast"]:
+            h = hosts[tag]
+            if known is not None:
+                h["on_station"] = cfg["cast"][tag].get("persona") in known
             try:
                 engine, voice, gain = voices.voice_of(tag)
-                rows.append((f"voice {tag}", f"ok ({engine} / {voice or 'engine default'} / {gain:+.1f} dB)"))
+                engine, voice = http.redact(engine), http.redact(voice or "engine default")
+                rows.append((f"voice {tag}", f"ok ({engine} / {voice} / {gain:+.1f} dB)"))
+                h.update(ok=True, engine=engine, voice=voice)
             except Exception as e:
-                rows.append((f"voice {tag}", f"FAIL: {str(e)[:100]}"))
+                detail = http.redact(e)[:100]
+                rows.append((f"voice {tag}", f"FAIL: {detail}"))
+                h.update(ok=False, detail=detail)
     except SystemExit as e:
-        rows.append((f"voices ({backend})", f"FAIL: {e}"))
+        rows.append((f"voices ({backend})", f"FAIL: {http.redact(e)}"))
 
     w = cfg.get("writer") or {}
     if w.get("url"):
@@ -80,12 +100,61 @@ def main(argv=None):
     width = max(len(r[0]) for r in rows)
     for name, res in rows:
         print(f"{name.ljust(width)}  {res}")
+    failed = any(r[1].startswith("FAIL") for r in rows)
+    report = {"started": started, "job": os.environ.get("CROSSTALK_JOB"), "fingerprint": config.fingerprint(cfg),
+              "rows": [{"name": n, "ok": not r.startswith("FAIL"), "result": r} for n, r in rows],
+              "hosts": hosts, "said": None, "failed": failed, "complete": not (a.say and voices)}
+    if a.report:
+        write_report(a.report, report)
 
     if a.say and voices:
-        from .render import write_wav
-        d = Path("check-voices")
-        d.mkdir(exist_ok=True)
-        for tag in cfg["cast"]:
-            write_wav(d / f"{tag.lower()}.wav", voices.render(a.say, tag))
-            print(f"rendered {d / (tag.lower() + '.wav')}")
-    return 1 if any(r[1].startswith("FAIL") for r in rows) else 0
+        dfd = takes_folder()
+        report["said"] = {"line": a.say, "files": {}}
+        try:
+            for tag in cfg["cast"]:
+                save_take(dfd, f"{tag.lower()}.wav", voices.render(a.say, tag))
+                report["said"]["files"][tag] = f"{tag.lower()}.wav"
+                print(f"rendered check-voices/{tag.lower()}.wav")
+        finally:
+            os.close(dfd)
+        report["complete"] = True        # every take made: only now does the report count
+        if a.report:
+            write_report(a.report, report)
+    return 1 if failed else 0
+
+
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def takes_folder():
+    """check-voices/ in the current folder, made if missing, never a link."""
+    try:
+        os.mkdir("check-voices", 0o755)
+    except FileExistsError:
+        pass
+    try:
+        return os.open("check-voices", DIR_FLAGS)
+    except OSError:
+        raise SystemExit("check-voices/ is a link or a file: not writing through it")
+
+
+def save_take(dfd, name, audio):
+    """One take, through the folder handle: a temporary file of our own, then renamed over the last take."""
+    from .render import write_wav
+    tmp = f".{name}.{secrets.token_hex(4)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dfd)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            write_wav(fh, audio)
+        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=dfd)
+        except OSError:
+            pass
+        raise
+
+
+def write_report(path, report):
+    from .air import write_json
+    write_json(Path(path), json.loads(http.redact(json.dumps(dict(report, at=time.time())))), 0o600)

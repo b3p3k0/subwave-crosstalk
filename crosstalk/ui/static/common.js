@@ -86,6 +86,7 @@ async function startShell() {
   text("version", s.version);
   if (s.station) text("station", s.station);
   $("plainLan").hidden = !s.plainLan;
+  paintSetupCount(s.setup);
   if (s.stationAdmin) {
     const a = $("stationAdmin");
     a.href = s.stationAdmin;
@@ -96,6 +97,15 @@ async function startShell() {
     location.reload();
   });
   return s;
+}
+
+// Setup's count in the rail: how many of its steps are ready.
+function paintSetupCount(setup) {
+  const pill = $("setupCount");
+  if (!pill || !setup) return;
+  pill.hidden = false;
+  pill.textContent = `${setup.ready} / ${setup.of}`;
+  pill.title = setup.ready === setup.of ? "every setup step is ready" : `${setup.of - setup.ready} setup step(s) to do`;
 }
 
 // The top bar on pages other than Today: the station, read when asked (the pages read it every 5 s).

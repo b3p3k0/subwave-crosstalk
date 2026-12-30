@@ -102,9 +102,25 @@ def _read_at(dfd, rel):
     return text, version_of(raw)
 
 
+def check_rel(rel):
+    """A path inside a folder, as the config names a character note: relative, no .. and no hidden parts."""
+    if not isinstance(rel, str) or not rel or "\\" in rel or "\0" in rel:
+        raise ValueError("not a file the page edits")
+    parts = Path(rel).parts
+    if Path(rel).is_absolute() or any(x in ("", ".", "..") or x.startswith(".") for x in parts):
+        raise ValueError(f"{rel}: the page edits files inside the config's folder only")
+    return rel
+
+
 def read(ep, rel):
     """(text, version) for EP/REL, or (None, None) when it doesn't exist yet."""
     check_name(rel)
+    return read_in(ep, rel)
+
+
+def read_in(ep, rel):
+    """(text, version) for any file REL inside the folder EP, checked with check_rel."""
+    check_rel(rel)
     dfd = _open_dir(ep, rel)
     if dfd is None:
         return None, None
@@ -145,6 +161,12 @@ def check_plan(text, n):
 def save(ep, rel, text, version):
     """Write TEXT to EP/REL if the file is still at VERSION (None: it must not exist yet). Returns the new version."""
     n = check_name(rel)
+    return save_in(ep, rel, text, version, (lambda t: check_plan(t, n)) if rel.startswith("plans/") else None)
+
+
+def save_in(ep, rel, text, version, check=None, mode=0o644, create_dirs=True):
+    """save() for any file REL inside the folder EP. CHECK(text) raises ValueError to refuse the text."""
+    check_rel(rel)
     if not isinstance(text, str):
         raise ValueError("nothing to save")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -154,20 +176,29 @@ def save(ep, rel, text, version):
         raise ValueError("the text has characters that can't be saved as UTF-8")
     if len(data) > MAX_EDIT:
         raise ValueError(f"at most {MAX_EDIT // 1024} KB")
-    if rel.startswith("plans/"):
-        check_plan(text, n)
+    if check:
+        check(text)
     with _lock_for(str(Path(ep).resolve() / rel)):        # two saves from the page never both win
-        dfd = _open_dir(ep, rel, create=True)
+        dfd = _open_dir(ep, rel, create=create_dirs)
+        if dfd is None:
+            raise ValueError(f"{Path(rel).parent}/ doesn't exist")
         try:
             _, have = _read_at(dfd, rel)
             if have != version:
                 raise Conflict(f"{rel} changed since you opened it (the producer may be working on it): "
                                "copy your text somewhere, reload, and look again")
             name = Path(rel).name
+            keep = None               # a file keeps its mode: a config someone made private stays private
+            try:
+                keep = stat.S_IMODE(os.stat(name, dir_fd=dfd, follow_symlinks=False).st_mode)
+            except FileNotFoundError:
+                pass                  # a new file: the person's umask applies
             tmp = f".{name}.{secrets.token_hex(4)}.tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dfd)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dfd)
             try:
                 with os.fdopen(fd, "wb") as fh:
+                    if keep is not None:
+                        os.fchmod(fh.fileno(), keep)
                     fh.write(data)
                     fh.flush()
                     os.fsync(fh.fileno())

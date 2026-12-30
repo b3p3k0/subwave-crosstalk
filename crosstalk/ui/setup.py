@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Setup page: the README's setup, in its order, read from this machine, the config and the last checks.
+
+Nothing here talks to the station. What only the station can tell (personas, voices, the jingle ratio, the clock)
+comes from the reports `check --report` and `air check --report` leave in ui-jobs/, and only from the report of the
+latest run: a run that didn't finish shows as that, never as the older answer.
+"""
+import importlib.metadata
+import importlib.util
+import json
+import os
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+import urllib.parse
+from pathlib import Path
+
+from .. import config
+from . import editor
+
+KIT = Path(__file__).resolve().parent.parent.parent
+EXAMPLE = KIT / "crosstalk.example.toml"
+REPORTS = {"check": "setup-check.json", "aircheck": "setup-air-check.json"}
+CHECK_ACTIONS = {"check": ("selfcheck", "say"), "aircheck": ("aircheck", "check")}   # "check": the Episodes page's air check
+MAX_REPORT = 1024 * 1024
+MAX_LINE = 200
+TAKES = "check-voices"
+MACHINE_SECONDS = 60
+STEPS = 6
+
+_machine = (0.0, None)
+_machine_lock = threading.Lock()
+
+
+def _version_of(path):
+    try:
+        out = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=5,
+                             stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"version\s+(\S+)", out)
+    return m.group(1) if m else None
+
+
+def machine():
+    """ffmpeg, ffprobe, numpy and Python: where each is and its version. Looked up at most once a minute."""
+    global _machine
+    with _machine_lock:
+        at, rows = _machine
+        if rows is not None and time.monotonic() - at < MACHINE_SECONDS:
+            return rows
+        rows = []
+        for tool in ("ffmpeg", "ffprobe"):
+            path = shutil.which(tool)
+            rows.append({"tool": tool, "path": path, "version": _version_of(path) if path else None, "ok": bool(path),
+                         "fix": None if path else f"install ffmpeg (it brings {tool})"})
+        spec = importlib.util.find_spec("numpy")
+        try:
+            ver = importlib.metadata.version("numpy") if spec else None
+        except importlib.metadata.PackageNotFoundError:
+            ver = None
+        where = str(Path(spec.origin).parent) if spec and spec.origin else None
+        rows.append({"tool": "numpy", "path": where, "version": ver, "ok": bool(spec),
+                     "fix": None if spec else f"install numpy for {sys.executable}"})
+        new_enough = sys.version_info >= (3, 11)
+        rows.append({"tool": "Python", "path": sys.executable, "version": platform.python_version(), "ok": new_enough,
+                     "fix": None if new_enough else "the kit needs Python 3.11 or newer"})
+        _machine = (time.monotonic(), rows)
+        return rows
+
+
+def value_of(cfg, dotted):
+    return _value(cfg, dotted)
+
+
+def _value(cfg, dotted):
+    v = cfg
+    for k in dotted.split("."):
+        v = v.get(k) if isinstance(v, dict) else None
+    return v
+
+
+def _no_login(url):
+    """A URL without any user:password in it."""
+    try:
+        u = urllib.parse.urlsplit(url)
+        if u.username is None and u.password is None:
+            return url
+        host = f"[{u.hostname}]" if ":" in (u.hostname or "") else (u.hostname or "")
+        return urllib.parse.urlunsplit((u.scheme, host + (f":{u.port}" if u.port else ""), u.path, u.query, ""))
+    except (ValueError, TypeError):
+        return "(not a URL)"
+
+
+def config_rows(cfg):
+    """The keys a first show needs, each with its value and whether it is set."""
+    out = []
+    for keys in (("station.api",), ("show.show_id", "show.anchor"), ("writer.url", "writer.model"),
+                 ("air.timezone", "air.part_times")):
+        vals = [_no_login(v) if k.endswith((".api", ".url")) and isinstance(v, str) else v
+                for k, v in ((k, _value(cfg, k)) for k in keys)]
+        shown = " · ".join(", ".join(map(str, v)) if isinstance(v, list) else str(v) for v in vals if v not in (None, ""))
+        out.append({"key": " · ".join(keys), "value": shown, "ok": all(v not in (None, "", []) for v in vals)})
+    cast = cfg.get("cast") or {}
+    out.insert(2, {"key": "[cast.*]", "value": ", ".join(cast), "ok": bool(cast)})
+    return out
+
+
+def login(cfg, kind):
+    """One operator token's state, from the environment or its file. The token itself is never read here."""
+    st = cfg.get("station") or {}
+    env, key = ("SUBWAVE_AIR_TOKEN", "air_token_file") if kind == "air" else ("SUBWAVE_TOKEN", "token_file")
+    row = {"kind": kind, "key": f"station.{key}", "file": st.get(key) if isinstance(st.get(key), str) else None,
+           "ok": False, "canPair": False, "state": ""}
+    if os.environ.get(env):
+        return dict(row, ok=True, state=f"from {env} (environment)")
+    if not row["file"]:
+        fallback = None
+        if kind == "prep":            # the kit falls back to the admin login only when no token file is named
+            try:
+                config.admin_login(cfg)
+                fallback = "admin login (fallback)"
+            except (SystemExit, OSError, ValueError, UnicodeDecodeError):
+                pass
+        return dict(row, ok=bool(fallback), state=fallback or f"set {row['key']} in the config first")
+    p = config.path_of(cfg, row["file"])
+    try:
+        s = os.lstat(p)
+    except FileNotFoundError:
+        return dict(row, canPair=True, state="not paired")
+    except OSError as e:
+        return dict(row, state=f"can't read it: {e.strerror or e}")
+    if not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid():
+        return dict(row, state="not a plain file you own")
+    if s.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        return dict(row, state=f"readable by others: chmod 600 {row['file']}")
+    if s.st_size == 0:
+        return dict(row, state="empty: delete it, then pair again")
+    return dict(row, ok=True, state=f"paired · mode {stat.S_IMODE(s.st_mode):o}")
+
+
+def _open_in(root, folder, name):
+    """A file in ROOT/FOLDER opened for reading with neither the folder nor the file followed if a link: (fd) or
+    None. The folder is opened first and the file through it, so a swap after the check can't redirect the read."""
+    try:
+        dfd = os.open(Path(root) / folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+    except OSError:
+        return None
+    finally:
+        os.close(dfd)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
+    return fd
+
+
+def read_report(cfg, root, which, jobs):
+    """The latest run of CHECK or AIRCHECK and its report: (report, run, why). The report counts only when it names
+    that very run, is complete, and was made on the config as it is now; otherwise it is None and WHY says so."""
+    run = jobs.latest(CHECK_ACTIONS[which])
+    if not run:
+        return None, None, "not run yet"
+    if not run.get("ended"):
+        return None, run, "running"
+    fd = _open_in(root, "ui-jobs", REPORTS[which])
+    if fd is None:
+        return None, run, "didn't finish its report: see its output"
+    with os.fdopen(fd, "rb") as fh:
+        raw = fh.read(MAX_REPORT + 1)
+    try:
+        rep = json.loads(raw) if len(raw) <= MAX_REPORT else None
+    except (ValueError, UnicodeDecodeError):
+        rep = None
+    if not isinstance(rep, dict) or rep.get("job") != run.get("name") or rep.get("complete") is not True:
+        return None, run, "didn't finish its report: see its output"
+    if rep.get("fingerprint") != config.fingerprint(cfg):
+        return None, run, "the config changed since: run it again"
+    rep = dict(rep, failed=bool(rep.get("failed")) or run.get("code") != 0)
+    return rep, run, None
+
+
+def report_path(root, which):
+    return Path(root) / "ui-jobs" / REPORTS[which]
+
+
+def open_take(root, tag):
+    """check-voices/<tag>.wav for reading, or None."""
+    return _open_in(root, TAKES, f"{tag.lower()}.wav")
+
+
+def take_time(root, tag, check):
+    """When this host's take was made, if it is the one the latest complete check recorded; else None."""
+    said = (check or {}).get("said") if isinstance((check or {}).get("said"), dict) else None
+    if not said or tag not in (said.get("files") or {}):
+        return None
+    fd = open_take(root, tag)
+    if fd is None:
+        return None
+    try:
+        made = os.fstat(fd).st_mtime
+    finally:
+        os.close(fd)
+    return made if made >= (check.get("started") or 0) else None
+
+
+EDITABLE_NOTES = (".md", ".txt")
+NOT_NOTES = ("ui-jobs", "check-voices", "secrets")
+
+
+def inside(cfg, rel):
+    """REL from the config as a note or rules file the page may edit: inside the config's folder, a .md or .txt file,
+    not in the kit's working folders and not one of the login files. Else None."""
+    if not isinstance(rel, str) or not rel:
+        return None
+    norm = os.path.normpath(os.path.expanduser(rel))
+    root = os.path.normpath(str(cfg.get("_root") or ""))
+    if os.path.isabs(norm):          # an absolute path is fine when it lies inside the config's folder
+        if not root or os.path.commonpath([norm, root]) != root or norm == root:
+            return None
+        norm = os.path.relpath(norm, root)
+    try:
+        editor.check_rel(norm)
+    except ValueError:
+        return None
+    if not norm.lower().endswith(EDITABLE_NOTES) or Path(norm).parts[0] in NOT_NOTES:
+        return None
+    st = cfg.get("station") or {}
+    logins = [st.get(k) for k in ("token_file", "air_token_file", "admin_env_file")]
+    logins.append((cfg.get("ui") or {}).get("password_file"))
+    for f in logins:
+        if isinstance(f, str) and f and os.path.normpath(str(config.path_of(cfg, f))) == os.path.join(root, norm):
+            return None
+    return norm
+
+
+def hosts(cfg, root, check):
+    rep = (check or {}).get("hosts") or {}
+    out = []
+    for tag, h in (cfg.get("cast") or {}).items():
+        note = h.get("soul_file")
+        note_ok = isinstance(note, str) and bool(note) and config.path_of(cfg, note).is_file()
+        r = rep.get(tag) if isinstance(rep.get(tag), dict) else {}
+        out.append({"tag": tag, "name": h.get("name") or "", "anchor": tag == (cfg.get("show") or {}).get("anchor"),
+                    "persona": h.get("persona") or "", "onStation": r.get("on_station"),
+                    "voiceOk": r.get("ok"), "engine": r.get("engine"), "voice": r.get("voice"),
+                    "voiceProblem": r.get("detail") or "", "note": note if isinstance(note, str) else "",
+                    "noteOk": note_ok, "noteEditable": bool(inside(cfg, note)),
+                    "take": take_time(root, tag, check)})
+    return out
+
+
+STATION_ROWS = (
+    ("jingle_ratio", "Automatic jingles off (jingle ratio 0)", "air check reads it"),
+    ("show", "The show is on the station", "air check reads it"),
+    ("persona", "Its silent host persona (show.persona_id), if set", "air check reads it"),
+    ("public_schedule", "The schedule reads without a login", "air check reads it"),
+    ("public_now_playing", "Now playing reads without a login", "air check reads it"),
+    ("clock", "This machine's clock within 5 s of the station's", "air check compares them"),
+)
+YOURS = (
+    "Mixer restarted after setting the ratio",
+    "Banter, talk pauses, requests and segments off in the show",
+    "A maximum track length for the show (we use 7 minutes)",
+)
+
+
+def station_rows(air):
+    got = {r.get("key"): r for r in (air or {}).get("rows") or [] if isinstance(r, dict)}
+    rows = []
+    for key, what, how in STATION_ROWS:
+        r = got.get(key)
+        rows.append({"what": what, "how": how, "state": None if not air else ("ok" if r and r.get("ok") else
+                                                                              "unknown" if not r else "problem"),
+                     "problem": (r or {}).get("problem") or ""})
+    if air and got.get("air_token"):
+        rows.append({"what": "The air token reads the station", "how": "air check uses it",
+                     "state": "problem", "problem": got["air_token"].get("problem") or ""})
+    rows += [{"what": w, "how": "can't tell: your step", "state": "yours", "problem": ""} for w in YOURS]
+    return rows
+
+
+def gather(cfg, root, jobs, problem=None, setup_only=False):
+    """Everything the Setup page shows, and the count of steps ready."""
+    mach = machine()
+    out = {"setupOnly": setup_only, "configFile": str(cfg.get("_path") or ""), "configProblem": problem,
+           "configExists": bool(cfg.get("_path")) and Path(cfg["_path"]).is_file(),
+           "example": EXAMPLE.is_file(), "machine": mach}
+    ready = [all(r["ok"] for r in mach)]
+    if setup_only:
+        out.update(steps=[ready[0]] + [False] * (STEPS - 1), ready=int(ready[0]), of=STEPS)
+        return out
+    check, check_run, check_why = read_report(cfg, root, "check", jobs)
+    air, air_run, air_why = read_report(cfg, root, "aircheck", jobs)
+    out["config"] = config_rows(cfg)
+    ready.append(problem is None and all(r["ok"] for r in out["config"]))
+    out["logins"] = [login(cfg, "prep"), login(cfg, "air")]
+    ready.append(all(r["ok"] for r in out["logins"]))
+    out["hosts"] = hosts(cfg, root, check)
+    out["said"] = (check or {}).get("said") if isinstance((check or {}).get("said"), dict) else None
+    ready.append(bool(out["hosts"]) and all(h["noteOk"] and h["voiceOk"] for h in out["hosts"]))
+    out["station"] = station_rows(air)
+    ready.append(bool(air) and not air.get("failed"))
+    out["checks"] = {"check": _run_out(check_run, check, check_why), "aircheck": _run_out(air_run, air, air_why)}
+    ready.append(bool(check) and not check.get("failed") and bool(air) and not air.get("failed"))
+    rules = (cfg.get("show") or {}).get("house_rules_file")
+    out["rules"] = {"file": rules if isinstance(rules, str) else "", "editable": bool(inside(cfg, rules))}
+    out.update(steps=ready, ready=sum(ready), of=STEPS)
+    return out
+
+
+def summary(cfg, root, jobs, problem=None, setup_only=False):
+    g = gather(cfg, root, jobs, problem, setup_only)
+    return {"ready": g["ready"], "of": g["of"], "setupOnly": setup_only}
+
+
+def _run_out(run, rep, why):
+    if not run:
+        return None
+    return {"name": run.get("name"), "label": run.get("label"), "started": run.get("started"),
+            "ended": run.get("ended"), "code": run.get("code"), "reported": rep is not None,
+            "failed": (rep or {}).get("failed"), "why": why}
+
+
+def check_toml(text):
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"not saved: this isn't TOML ({e})")
+
+
+def load_problem(path):
+    """Why the config at PATH doesn't load, or None."""
+    try:
+        config.load(path)
+        return None
+    except (SystemExit, OSError, ValueError, TypeError, AttributeError) as e:
+        return str(e) or type(e).__name__
+
+
+def check_line(text):
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_LINE or not text.isprintable():
+        raise ValueError(f"a test line is one line of text, at most {MAX_LINE} characters")
+    return text.strip()

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Load crosstalk.toml and the Subwave admin login."""
 import base64
+import hashlib
+import json
 import os
 import re
 import urllib.parse
@@ -22,16 +24,48 @@ def load(path=None):
     cfg = tomllib.loads(p.read_text())
     cfg["_root"] = p.parent
     cfg["_path"] = p
+    _check_shape(cfg)
     cast = cfg.get("cast") or {}
     if not cast:
         raise ConfigError("config has no [cast.*] hosts")
     anchor = cfg.get("show", {}).get("anchor")
-    if anchor not in cast:
+    if not isinstance(anchor, str) or anchor not in cast:
         raise ConfigError(f"show.anchor {anchor!r} is not one of the [cast.*] tags: {', '.join(cast)}")
     for tag in cast:
         if not re.fullmatch(r"[A-Z]+", tag):
             raise ConfigError(f"cast tag {tag!r}: use the capital letters A to Z only (it is the speaker tag in scripts)")
     return cfg
+
+
+TABLES = ("station", "show", "writer", "air", "ui", "voice", "ears", "master", "outlets", "cast")
+TEXT_KEYS = {"station": ("api", "name", "token_file", "air_token_file", "admin_env_file"),
+             "show": ("name", "show_id", "persona_id", "house_rules_file"),
+             "writer": ("url", "model", "api_key_env"), "ui": ("episodes", "password_file"),
+             "voice": ("backend", "url", "model"), "ears": ("url",)}
+
+
+def _check_shape(cfg):
+    """A config that parses but has the wrong shape (show = 3, a host that isn't a table) is a ConfigError,
+    like any other config problem, never a crash further on."""
+    for t in TABLES:
+        if t in cfg and not isinstance(cfg[t], dict):
+            raise ConfigError(f"[{t}] must be a table")
+    for tag, host in (cfg.get("cast") or {}).items():
+        if not isinstance(host, dict):
+            raise ConfigError(f"[cast.{tag}] must be a table")
+        for k in ("name", "persona", "soul_file", "voice"):
+            if k in host and not isinstance(host[k], str):
+                raise ConfigError(f"cast.{tag}.{k} must be text")
+    for t, keys in TEXT_KEYS.items():
+        for k in keys:
+            if k in (cfg.get(t) or {}) and not isinstance(cfg[t][k], str):
+                raise ConfigError(f"{t}.{k} must be text")
+
+
+def fingerprint(cfg):
+    """Names one version of the config (all of it but [ui]): a check's report counts only for the config it ran on."""
+    body = {k: v for k, v in cfg.items() if not k.startswith("_") and k != "ui"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def path_of(cfg, rel):

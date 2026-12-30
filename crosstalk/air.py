@@ -142,9 +142,9 @@ def _quiet_log(d, step, **kw):
         pass
 
 
-def write_json(path, obj):
+def write_json(path, obj, mode=0o644):
     tmp = path.with_name(f".{path.stem}.{secrets.token_hex(4)}.tmp")      # new each time, never through a link
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
     with os.fdopen(fd, "w") as f:
         json.dump(obj, f, indent=1)
         f.flush()
@@ -366,49 +366,71 @@ def episode_date(ep, given):
 
 def check(cfg, station=None):
     """Station-side preconditions. Returns a list of problems (empty = fine)."""
+    return [p for _, p in check_rows(cfg, station) if p]
+
+
+def check_rows(cfg, station=None):
+    """check() as (key, problem or None) for every check made: public reads, jingle ratio, show, persona."""
     station = station or Subwave(cfg)
-    problems = []
-    for path in ("/schedule", "/now-playing"):
+    rows = []
+    for key, path in (("public_schedule", "/schedule"), ("public_now_playing", "/now-playing")):
         try:
             public(cfg, path)
+            rows.append((key, None))
         except Exception as e:
-            problems.append(f"the runner reads {path} without a login at air time, and it failed: {redact(e)}")
+            rows.append((key, f"the runner reads {path} without a login at air time, and it failed: {redact(e)}"))
     s = station.settings()
     ratio = s.get("jingleRatio")
     if not isinstance(ratio, (int, float)) or isinstance(ratio, bool) or ratio != 0:
-        problems.append(f"jingle ratio is {ratio!r}, not 0: uploaded parts would join the jingle rotation and could "
-                        "play on their own at any hour. Turn jingle rotation off (ratio 0) first.")
+        rows.append(("jingle_ratio", f"jingle ratio is {ratio!r}, not 0: uploaded parts would join the jingle rotation "
+                                     "and could play on their own at any hour. Turn jingle rotation off (ratio 0) first."))
+    else:
+        rows.append(("jingle_ratio", None))
     show_id = cfg["show"].get("show_id")
     shows = {x.get("id"): x.get("name", "") for x in s.get("shows") or []}
     if show_id not in shows:
         listing = ", ".join(f"{k} ({v})" for k, v in sorted(shows.items()))
-        problems.append(f"show.show_id {show_id!r} is not a show on the station. Shows: {listing}")
+        rows.append(("show", f"show.show_id {show_id!r} is not a show on the station. Shows: {listing}"))
+    else:
+        rows.append(("show", None))
     pid = cfg["show"].get("persona_id")
     if pid and pid not in station.personas():
         listing = ", ".join(f"{k} ({v.get('name', '')})" for k, v in sorted(station.personas().items()))
-        problems.append(f"show.persona_id {pid!r} is not a persona on the station. Personas: {listing}")
-    return problems
+        rows.append(("persona", f"show.persona_id {pid!r} is not a persona on the station. Personas: {listing}"))
+    else:
+        rows.append(("persona", None))
+    return rows
 
 
 # ---- commands -------------------------------------------------------------
 
 def cmd_check(cfg, a):
+    started = time.time()
     air_cfg(cfg)
-    problems = check(cfg)
+    rows = check_rows(cfg)
     try:
         seam = Subwave(cfg, "air").request("GET", "/dj/seam", timeout=20)
         as_of = seam.get("asOf")
         if not isinstance(as_of, (int, float)):
-            problems.append("the station's seam read has no clock (asOf): is this Subwave 1.36 or newer?")
+            rows.append(("clock", "the station's seam read has no clock (asOf): is this Subwave 1.36 or newer?"))
         elif abs(as_of / 1000 - time.time()) > 5:
-            problems.append(f"this machine's clock is {abs(as_of / 1000 - time.time()):.0f} s off the station's: fix NTP")
+            rows.append(("clock", f"this machine's clock is {abs(as_of / 1000 - time.time()):.0f} s off the station's: "
+                                  "fix NTP"))
+        else:
+            rows.append(("clock", None))
     except SystemExit as e:
-        problems.append(str(e))
+        rows.append(("air_token", str(e)))
     except Exception as e:
-        problems.append(f"air token: cannot read the seam ({redact(e)})")
+        rows.append(("air_token", f"air token: cannot read the seam ({redact(e)})"))
+    problems = [p for _, p in rows if p]
     for p in problems:
         print("PROBLEM:", p)
     print("ok: safe to upload and run" if not problems else f"{len(problems)} problem(s)")
+    if getattr(a, "report", None):
+        write_json(Path(a.report), {"started": started, "at": time.time(), "failed": bool(problems), "complete": True,
+                                    "job": os.environ.get("CROSSTALK_JOB"), "fingerprint": config.fingerprint(cfg),
+                                    "rows": [{"key": k, "ok": p is None, "problem": redact(p) if p else None}
+                                             for k, p in rows]}, 0o600)
     return 1 if problems else 0
 
 
@@ -951,8 +973,11 @@ def main(argv=None):
     ap.add_argument("--today", action="store_true",
                     help="run, status, stop: EPISODE is a folder of date folders (YYYY-MM-DD); use today's")
     ap.add_argument("--date", default=None, help="upload only: the air date, YYYY-MM-DD")
+    ap.add_argument("--report", default=None, help="check only: also write each result to this file as JSON")
     ap.add_argument("--config", default=None)
     a = ap.parse_args(argv)
+    if a.report and a.command != "check":
+        ap.error("--report is for `check` only")
     if a.dry_run and a.command != "run":
         ap.error("--dry-run is for `run` only; nothing else has a dry run")
     if a.date and a.command != "upload":

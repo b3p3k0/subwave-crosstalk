@@ -46,6 +46,11 @@ class Station:
         self.previews = 0
         self.drafts = 0
         self.echo_token_on_play = False
+        self.pair_code = "123456"    # the one pairing code that works, once
+        self.pair_scopes = ["air", "read"]
+        self.paired = []             # (code sent, name) for every pairing asked for
+        self.pair_echo = False       # a failed pairing whose error repeats the code it was sent (a fault)
+        self.preview_fail = False    # the voice preview answers 500 (a fault)
         self.lock = threading.Lock()
 
     def tick(self):
@@ -119,6 +124,8 @@ def make_server(st, port=0, host="127.0.0.1"):
             p = self.path
             if p == "/":
                 return self.send(200, self.page().encode(), "text/html; charset=utf-8")
+            if p == "/v1/models":
+                return self.send(200, {"data": [{"id": "test"}]})
             if p == "/api/health":
                 return self.send(200, {"status": "on-air", "test_station": True})
             if p == "/api/schedule":
@@ -151,6 +158,14 @@ def make_server(st, port=0, host="127.0.0.1"):
                 st.drafts += 1
                 return self.send(200, {"choices": [{"message": {"role": "assistant",
                                                                 "content": draft(body.get("messages") or [])}}]})
+            if self.path == "/api/pair":            # no login: the code is the login
+                body = json.loads(self.read_body() or b"{}")
+                st.paired.append((body.get("code"), body.get("name")))
+                if not st.pair_code or body.get("code") != st.pair_code:
+                    return self.send(403, {"error": f"bad or used pairing code {body.get('code')}" if st.pair_echo
+                                           else "bad or used pairing code"})
+                st.pair_code = None
+                return self.send(200, {"token": f"swt_paired_{len(st.paired):04d}_secret", "scopes": st.pair_scopes})
             if not self.authed():
                 return
             raw = self.read_body()
@@ -166,6 +181,8 @@ def make_server(st, port=0, host="127.0.0.1"):
                     time.sleep(st.upload_delay)
                 return self.send(200, {"filename": fn})
             if self.path == "/api/settings/tts/preview":
+                if st.preview_fail:
+                    return self.send(500, {"error": "the voice engine fell over"})
                 body = json.loads(raw or b"{}")
                 st.previews += 1
                 return self.send(200, tone(body.get("text", ""), body.get("voice", "")), "audio/wav")

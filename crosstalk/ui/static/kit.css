@@ -306,3 +306,5 @@ dialog.dialog::backdrop { background: color-mix(in oklab, var(--ink) 35%, transp
 dialog.dialog.edit { width: min(980px, calc(100vw - 32px)); }
 .dialog input.input { padding-right: 12px; }
 .dialog .field .switch { font-weight: 400; }
+.row-btns { display: inline-flex; gap: 6px; white-space: nowrap; justify-content: flex-end; }
+.setup-steps { display: grid; gap: 16px; }
