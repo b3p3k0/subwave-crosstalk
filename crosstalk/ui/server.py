@@ -61,7 +61,11 @@ LOGIN_FILES = ("station.token_file", "station.air_token_file", "station.admin_en
 # Folders the page reads and writes in: never moved from the page (a Stop could land in the wrong folder).
 PLACES = ("ui.episodes", "outlets.file")
 URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/@\n]*@")    # any userinfo: spaces, quotes and all
-URL_KEY = re.compile(r"(?i)://[^\s\"']*[?&](api[_-]?key|key|token|access[_-]?token|password|passwd|secret|sig|auth)=")
+URL_KEY = re.compile(r"(?i)://[^\s\"']*[?&][\w-]*(key|token|password|passwd|secret|sig|auth)[\w-]*=")
+# Keys that hold a secret when someone puts one straight into the config (the kit never reads these: logins go in
+# files or the environment). Their names, not their values, give them away. The file and variable names are fine.
+SECRET_KEY_NAME = re.compile(r"(?i)password|passwd|secret|api[_-]?key|token|cookie")
+ALLOWED_KEY_NAMES = {"token_file", "air_token_file", "admin_env_file", "api_key_env", "password_file"}
 ENV_LINE = re.compile(r"(?m)^\s*api_key_env\s*=\s*[\"']([^\"'\n]*)[\"']")
 CONFIG_ERRORS = (SystemExit, OSError, ValueError, TypeError, AttributeError, RuntimeError)
 SETUP_ACTIONS = ("selfcheck", "say", "aircheck", "ids", "pair")
@@ -1420,6 +1424,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return True
             return False
         pasted = any(v and not config.ENV_NAME.fullmatch(v) for v in ENV_LINE.findall(unescaped))  # a key, not a name
+        try:
+            parsed = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            parsed = {}
+        env = ui_setup.value_of(parsed, "writer.api_key_env")
+        pasted = pasted or (isinstance(env, str) and env and not config.ENV_NAME.fullmatch(env))
+        pasted = pasted or _secret_named(parsed)
+        for k in ("token_file", "air_token_file"):     # a token pasted where its file's name goes
+            v = ui_setup.value_of(parsed, f"station.{k}")
+            if isinstance(v, str) and len(v) >= 16 and "/" not in v and "." not in v:
+                pasted = True
         if pasted or has_login(text) or any(has_login(v) for v in values):
             raise ValueError("this config has a login in it (a user:password in a URL, or a token): the page won't "
                              "show or save it. Move the login to its own file and edit the config in a text editor")
@@ -1617,6 +1632,19 @@ TOML_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", "e": "\x1
 
 def _unescape(m):
     return _char(m.group(1) or m.group(2)) if (m.group(1) or m.group(2)) else TOML_ESCAPES[m.group(3)]
+
+
+def _secret_named(v):
+    """True when any key in the parsed config is named like a secret and holds something."""
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if isinstance(k, str) and k not in ALLOWED_KEY_NAMES and SECRET_KEY_NAME.search(k) and x not in ("", None, False):
+                return True
+            if _secret_named(x):
+                return True
+    elif isinstance(v, list):
+        return any(_secret_named(x) for x in v)
+    return False
 
 
 def _scrub_values(v, scrub):

@@ -274,7 +274,7 @@ it; if a cancelled upload's undo is refused by the station and the disk refuses 
 and STOP is the last resort; Human in the loop is a step in the workflow, not a lock; secrets shorter than six
 characters are not redacted.
 
-### U6 in detail (built 2026-12-30; all five picks kept)
+### U6 in detail (built and closed 2026-12-30; all five picks kept; eight review passes)
 
 - **One page, `/setup`**, in the README's order: this machine, the config, logins, hosts, station setup, check. Each
   step says what it checks, how the page knows, and how to fix it; a count of steps ready shows in the nav.
@@ -325,6 +325,11 @@ Known limits, accepted:
 - Runs are ordered by the machine's clock: a clock set backwards can make an older run look newest.
 - A note edited on the page can still be replaced by a write from elsewhere in the milliseconds between the version
   check and the rename (as for episode files).
+- A secret typed straight into the config, into a key the kit doesn't expect, can reach the page's config editor. The
+  editor refuses the shapes it can recognise (a login in a URL or its query, a known token, a key named like a secret,
+  a pasted key where `writer.api_key_env` wants a variable's name, a token where a file name goes); it can't recognise
+  every value someone might paste. Logins belong in their files and in the environment, as the README says.
+- Service addresses are http or https only; what those services answer is trusted as much as before U6.
 
 ## Later slices (not planned yet)
 

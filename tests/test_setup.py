@@ -1105,3 +1105,51 @@ def test_a_check_report_with_a_null_host_doesnt_count(desk, tmp_path):
     rep.write_text(json.dumps(body))
     code, g = desk.get("/api/ui/setup")
     assert code == 200 and not g["checks"]["check"]["reported"]
+
+
+# ---- the review's findings (eighth pass)
+
+def test_an_http_error_never_carries_the_query():
+    from crosstalk import http
+    e = http.HTTPFailure("GET", "http://h/v1/models?api_key=sk-q-123456", 401, "unauthorized")
+    assert "sk-q-123456" not in str(e)
+
+
+def test_a_login_in_the_writer_url_never_reaches_the_check_output(desk, tmp_path):
+    touch_config(desk, 'url = "http://127.0.0.1', 'url = "http://u:pw-in-url-999@127.0.0.1')
+    job = desk.run({"action": "selfcheck"})
+    assert "pw-in-url-999" not in job["output"]
+    rep = tmp_path / "ui-jobs" / "setup-check.json"
+    assert not rep.exists() or "pw-in-url-999" not in rep.read_text()
+
+
+@pytest.mark.parametrize("line", ['api_key = "sk-direct-123"', 'admin_password = "hunter2hunter2"'])
+def test_a_secret_typed_into_the_config_is_not_shown(desk, line):
+    touch_config(desk, "[writer]\n", f"[writer]\n{line}\n")
+    code, out = desk.get("/api/ui/setup/file?file=config")
+    assert code == 409 and "sk-direct-123" not in json.dumps(out) and "hunter2hunter2" not in json.dumps(out)
+
+
+def test_a_token_pasted_as_a_file_name_is_hidden(desk):
+    touch_config(desk, 'air_token_file = "token"', 'air_token_file = "swtPastedTokenValue12345"')
+    g = desk.get("/api/ui/setup")[1]
+    assert "swtPastedTokenValue12345" not in json.dumps(g)
+    assert desk.get("/api/ui/setup/file?file=config")[0] == 409
+
+
+@pytest.mark.parametrize("times,latest", [('["12:00:00", "11:00:00"]', '["12:05:00", "12:20:00"]'),
+                                          ('["12:00:00", "25:00:00"]', '["12:05:00", "25:10:00"]')])
+def test_part_times_must_be_real_and_in_order(desk, times, latest):
+    touch_config(desk, 'part_times = ["12:00:00", "12:15:00"]', f"part_times = {times}")
+    touch_config(desk, 'latest_start = ["12:05:00", "12:20:00"]', f"latest_start = {latest}")
+    g = desk.get("/api/ui/setup")[1]
+    assert not next(r for r in g["config"] if r["key"] == "air.latest_start")["ok"]
+
+
+def test_a_report_that_says_passed_with_a_failed_row_doesnt_count(desk, tmp_path):
+    desk.run({"action": "selfcheck"})
+    rep = tmp_path / "ui-jobs" / "setup-check.json"
+    body = json.loads(rep.read_text())
+    body["rows"][0]["ok"] = False
+    rep.write_text(json.dumps(body))
+    assert not desk.get("/api/ui/setup")[1]["checks"]["check"]["reported"]

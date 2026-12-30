@@ -20,6 +20,7 @@ from . import config, http
 
 def reach(url, timeout=10, headers=None):
     try:
+        http.check_scheme(url)       # registers any login in the URL before an error could print it
         http.call("GET", url, headers=headers, timeout=timeout)
         return "ok"
     except Exception as e:  # report, don't stop: this is a checklist

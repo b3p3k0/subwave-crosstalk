@@ -24,7 +24,7 @@ def redact(text):
 class HTTPFailure(RuntimeError):
     def __init__(self, method, url, code, reason="", message=""):
         self.code, self.reason = code, reason
-        path = url.split("://", 1)[-1].split("/", 1)[-1]
+        path = url.split("://", 1)[-1].split("/", 1)[-1].split("?", 1)[0]     # never the query: a key can ride there
         super().__init__(redact(f"{method} /{path}: HTTP {code}" + (f" {reason}" if reason else "")
                                 + (f": {message[:160]}" if message else "")))
 
@@ -32,7 +32,12 @@ class HTTPFailure(RuntimeError):
 def check_scheme(url):
     """http and https only: a URL opener would also read file: and ftp: URLs."""
     import urllib.parse
-    if urllib.parse.urlsplit(str(url)).scheme.lower() not in ("http", "https"):
+    u = urllib.parse.urlsplit(str(url))
+    register_secret(u.password)                    # a login in the URL never reaches a message or a log
+    for k, v in urllib.parse.parse_qsl(u.query):
+        if re.search(r"(?i)key|token|password|passwd|secret|sig|auth", k):
+            register_secret(v)
+    if u.scheme.lower() not in ("http", "https"):
         raise HTTPFailure("GET", str(url), 0, "refused", "only http:// and https:// addresses are called")
 
 

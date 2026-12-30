@@ -106,7 +106,9 @@ def _no_login(url):
 def _secs(clock):
     """HH:MM or HH:MM:SS as seconds after midnight, or None."""
     m = re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", str(clock))
-    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0) if m else None
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59 or int(m.group(3) or 0) > 59:
+        return None
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0)
 
 
 def config_rows(cfg):
@@ -117,11 +119,13 @@ def config_rows(cfg):
         vals = [_no_login(v) if k.endswith((".api", ".url")) and isinstance(v, str) else v
                 for k, v in ((k, _value(cfg, k)) for k in keys)]
         shown = " · ".join(", ".join(map(str, v)) if isinstance(v, list) else str(v) for v in vals if v not in (None, ""))
-        out.append({"key": " · ".join(keys), "value": shown, "ok": all(v not in (None, "", []) for v in vals)})
+        out.append({"key": " · ".join(keys), "value": shown,
+                    "ok": all(v not in (None, "", []) and not (isinstance(v, str) and not v.strip()) for v in vals)})
     times, latest = _value(cfg, "air.part_times"), _value(cfg, "air.latest_start")
-    pairs_ok = isinstance(latest, list) and isinstance(times, list) and len(latest) == len(times) > 0 and \
-        all(_secs(late) is not None and _secs(start) is not None and _secs(late) >= _secs(start)
-            for start, late in zip(times, latest))
+    starts = [_secs(x) for x in times] if isinstance(times, list) else []
+    pairs_ok = isinstance(latest, list) and len(latest) == len(starts) > 0 and None not in starts and \
+        starts == sorted(starts) and len(set(starts)) == len(starts) and \
+        all(_secs(late) is not None and _secs(late) >= start for start, late in zip(starts, latest))
     out.append({"key": "air.latest_start", "value": ", ".join(map(str, latest)) if isinstance(latest, list) else "",
                 "ok": pairs_ok})
     cast = cfg.get("cast") or {}
@@ -155,6 +159,10 @@ def login(cfg, kind, episodes=None):
     env, key = ("SUBWAVE_AIR_TOKEN", "air_token_file") if kind == "air" else ("SUBWAVE_TOKEN", "token_file")
     row = {"kind": kind, "key": f"station.{key}", "file": st.get(key) if isinstance(st.get(key), str) else None,
            "ok": False, "canPair": False, "state": ""}
+    f = row["file"]
+    if f and len(f) >= 16 and "/" not in f and "." not in f:      # a token pasted where its file's name goes
+        return dict(row, file="(hidden)", state=f"{row['key']} looks like a token, not a file name: put the token in "
+                                                "a file and name the file")
     if os.environ.get(env):
         if not TOKEN_TEXT.fullmatch(os.environ[env]):
             return dict(row, state=f"{env} has spaces or other characters a login can't carry")
@@ -261,7 +269,7 @@ def _well_formed(rep, which, cfg=None):
         names = [r.get("name") for r in rep["rows"]]
         if not all(isinstance(n, str) for n in names):
             return False
-        if not all(isinstance(h, dict) and isinstance(h.get("ok"), bool) and "persona" in h
+        if not all(isinstance(h, dict) and isinstance(h.get("ok"), bool) and isinstance(h.get("persona"), str)
                    for h in rep["hosts"].values()):
             return False
         if table(cfg, "show").get("house_rules_file") and "house rules" not in names:
@@ -270,6 +278,8 @@ def _well_formed(rep, which, cfg=None):
         if not set(need) <= set(names) or not any(n in ("station API", "station login") for n in names) \
                 or not any(n in ("writer model server", "writer") for n in names):
             return False
+    if rep.get("failed") is False and not all(r["ok"] for r in rep["rows"]):
+        return False                     # says it passed while a row failed: not to be believed
     if "hosts" in rep and not (isinstance(rep["hosts"], dict) and all(isinstance(h, dict) for h in rep["hosts"].values())):
         return False
     said = rep.get("said")
