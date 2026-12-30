@@ -663,7 +663,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for day, ep in episodes.dated(self.st.episodes):
             (upcoming if day >= today else aired).append((day, ep))
         aired.reverse()
-        hidden = max(0, len(aired) - MAX_LISTED)
         rows = []
         for day, ep in upcoming + aired[:MAX_LISTED]:
             row = {"episode": ep.name, "isToday": day == today}
@@ -676,7 +675,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 row["steps"] = [{"key": x["key"], "label": x["label"], "done": x["done"],
                                  "partway": bool(x["count"]) and not x["done"]} for x in steps]
                 on = [r["part"] for r in parts if r["state"] == "on air"]
-                played = sum(1 for r in parts if r["state"] == "finished")
+                played = sum(1 for r in parts if r["state"] in ("finished", "heard"))   # heard: aired, run stopped
                 done = day < today or (day == today and self._finished(st, parts))
                 row["onAir"] = on[0] if on else None
                 row["group"] = "aired" if done and not on else "upcoming"
@@ -701,8 +700,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             nxt["next"] = True
         up = [r for r in rows if r["group"] == "upcoming"]
         done = sorted((r for r in rows if r["group"] == "aired"), key=lambda r: r["episode"], reverse=True)
+        # Today's episode can join Aired once its run is done, so the limit applies after the grouping.
+        total_aired = len(done) + max(0, len(aired) - MAX_LISTED)
+        done = done[:MAX_LISTED]
         return self._send(200, {"today": today.isoformat(), "timezone": ac["tz"].key, "folder": self.st.episodes.name,
-                                "parts": n_parts, "episodes": up + done, "olderHidden": hidden})
+                                "parts": n_parts, "episodes": up + done, "olderHidden": total_aired - len(done)})
 
     def _episode_tab(self):
         """One tab of one episode, read from its folder."""

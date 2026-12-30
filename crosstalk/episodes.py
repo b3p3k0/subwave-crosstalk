@@ -3,6 +3,7 @@
 left for the producer.
 
 Folders are named for their air date (YYYY-MM-DD), as `crosstalk new` makes them."""
+import contextvars
 import datetime as dt
 import json
 import os
@@ -74,11 +75,8 @@ def _files(ep, pattern, n_parts, rx):
 def topics_chosen(ep):
     """Topic selection has no file of its own: count it done once PLAN.md says more than `crosstalk new`'s
     template, or once any part has a plan."""
-    plan = Path(ep) / "PLAN.md"
-    try:
-        text = plan.read_text(encoding="utf-8", errors="replace") if plan.is_file() else ""
-    except OSError:
-        text = ""
+    got = read_text(ep, "PLAN.md", 16 * 1024)
+    text = got[0] if got else ""
     body = [l for l in text.splitlines() if l.strip() and not l.startswith("# Episode ")
             and not l.startswith("Lineup, part jobs and lengths")]
     return bool(body)
@@ -86,12 +84,12 @@ def topics_chosen(ep):
 
 def sources_stage(ep):
     """Which stage the last `crosstalk sources` showed: before air, after air, all parts, did not air; or None."""
-    f = Path(ep) / "air" / "sources.json"
-    if not f.is_file():
+    got = read_text(ep, "air/sources.json", 64 * 1024)
+    if got is None:
         return None
     try:
-        return str(json.loads(f.read_text()).get("stage") or "after air")    # older markers had no stage
-    except (OSError, ValueError, AttributeError):
+        return str(json.loads(got[0]).get("stage") or "after air")    # older markers had no stage
+    except (ValueError, AttributeError):
         return "after air"
 
 
@@ -147,10 +145,12 @@ def pipeline(ep, n_parts, rows, status):
 
 MAX_TEXT = 256 * 1024
 MAX_FILES = 40
+MAX_TAB_BYTES = 4 * 1024 * 1024     # all the files one tab reads, together
+_budget = contextvars.ContextVar("tab_budget", default=None)
 TAB_NAMES = ("plan", "facts", "drafts", "script", "review", "audio", "air", "sources")
 PLAN_NAME = re.compile(r"part([1-9]\d?)\.json", re.ASCII)
 SCRIPT_NAME = re.compile(r"part([1-9]\d?)\.txt", re.ASCII)
-DRAFT_NAME = re.compile(r"part([1-9]\d?)-s(-?\d{1,9})\.txt", re.ASCII)
+DRAFT_NAME = re.compile(r"part([1-9]\d?)-s(-?\d{1,10})\.txt", re.ASCII)
 REVIEW_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(md|txt)", re.ASCII)
 FACT_LINE = re.compile(r"\s*([A-Z]+\d*-[0-9A-Z]+[a-z]?)\b[\s:.)-]*(.*)")
 TAG = re.compile(r"\[([^\]\n]{1,60})\]")
@@ -167,8 +167,14 @@ def inside(ep, f):
 
 
 def read_text(ep, rel, limit=None):
-    """(text, truncated) for EP/REL, or None when it is missing, a link, or not a plain file."""
+    """(text, truncated) for EP/REL, or None when it is missing, a link, or not a plain file. Inside a tab's
+    read, every file also draws on the tab's byte budget; once it is spent, files come back empty and cut off."""
     limit = limit or MAX_TEXT
+    left = _budget.get()
+    if left is not None:
+        if left[0] <= 0:
+            return ("", True) if inside(ep, Path(ep) / rel) else None
+        limit = min(limit, left[0])
     f = Path(ep) / rel
     if not inside(ep, f):
         return None
@@ -180,6 +186,8 @@ def read_text(ep, rel, limit=None):
         if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
             return None
         raw = fh.read(limit + 1)
+    if left is not None:
+        left[0] -= len(raw[:limit])
     return raw[:limit].decode("utf-8", errors="replace"), len(raw) > limit
 
 
@@ -230,9 +238,11 @@ def plan_facts(plan):
 
 
 def tags_in(text):
-    """Fact IDs carried in [brackets], in order of first use."""
+    """Fact IDs carried in [brackets], in order of first use. Lines starting with # are notes, not said (as in
+    `crosstalk sources` and the renderer), so their tags don't count."""
     seen = []
-    for tag in TAG.findall(text):
+    said = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    for tag in TAG.findall(said):
         for fid in FACT_ID.findall(tag):
             if "-" in fid and fid not in seen:
                 seen.append(fid)
@@ -267,8 +277,16 @@ def _doc(ep, rel):
 
 
 def tab(ep, name):
-    """What one tab of an episode shows, read from its folder. Air is read by the server (it needs the config)."""
-    ep = Path(ep)
+    """What one tab of an episode shows, read from its folder, within one byte budget for the whole tab.
+    Air is read by the server (it needs the config)."""
+    token = _budget.set([MAX_TAB_BYTES])
+    try:
+        return _tab(Path(ep), name)
+    finally:
+        _budget.reset(token)
+
+
+def _tab(ep, name):
     if name == "plan":
         parts = []
         for n, p in sorted(_plans(ep).items()):
@@ -292,16 +310,16 @@ def tab(ep, name):
                 seen[fid]["plannedIn"].append(n)
         stray = []
         for n, ids in sorted(used.items()):
+            own = {fid for fid, _ in plan_facts(plans.get(n, {}).get("plan", {}))}
             for fid in ids:
-                if fid in seen:
-                    if n not in seen[fid]["usedIn"]:
-                        seen[fid]["usedIn"].append(n)
-                else:
+                if fid in seen and n not in seen[fid]["usedIn"]:
+                    seen[fid]["usedIn"].append(n)
+                if fid not in own:                  # each part's tags must be in that part's own plan
                     stray.append({"part": n, "id": fid})
         return {"factsMd": _doc(ep, "FACTS.md"), "facts": facts, "notInPlan": stray}
     if name == "drafts":
         drafts = []
-        for m, fname in listing(ep, "writing", DRAFT_NAME):
+        for m, fname in listing(ep, "writing", DRAFT_NAME)[:MAX_FILES // 2]:   # each draft also reads its request
             n, seed = int(m.group(1)), int(m.group(2))
             got = read_text(ep, f"writing/{fname}")
             req = None
@@ -334,19 +352,11 @@ def tab(ep, name):
                 rep = read_json(ep, f"audio/part{n}/report.json")
             except ValueError as e:
                 rep, item["error"] = None, f"can't read report.json: {e}"
-            if isinstance(rep, dict):
-                summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
-                item["summary"] = {k: summ.get(k) for k in ("sentences", "flags", "duration_s", "I_LUFS", "peak_dBFS", "LRA")
-                                   if isinstance(summ.get(k), (int, float))}
-                for s in rep.get("sentences") or []:
-                    if isinstance(s, dict) and s.get("flag"):
-                        takes = s.get("takes") if isinstance(s.get("takes"), list) else []
-                        pick = s.get("chosen") if isinstance(s.get("chosen"), int) else 0
-                        take = takes[pick] if 0 <= pick < len(takes) and isinstance(takes[pick], dict) else {}
-                        item["flagged"].append({"n": s.get("n"), "who": str(s.get("who") or ""), "text": str(s.get("text") or ""),
-                                                "heard": str(take.get("heard") or ""), "sim": take.get("sim")})
-                        if len(item["flagged"]) >= 200:
-                            break
+            try:
+                _audio_report(rep, item)
+            except (TypeError, AttributeError, ValueError) as e:      # one odd report must not hide the others
+                item["summary"], item["flagged"] = None, []
+                item["error"] = f"report.json isn't in the shape the page expects: {e}"
             parts.append(item)
         return {"parts": parts}
     if name == "sources":
@@ -366,6 +376,27 @@ def tab(ep, name):
         site = [d for d in (_doc(ep, f"site/{f}") for f in ("facts-used.md", "transcript.txt")) if d]
         return {"marker": marker, "parts": parts, "site": site}
     raise KeyError(name)
+
+
+def _audio_report(rep, item):
+    """Fill ITEM from a part's report.json, checking each field's type."""
+    if not isinstance(rep, dict):
+        return
+    summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+    item["summary"] = {k: summ.get(k) for k in ("sentences", "flags", "duration_s", "I_LUFS", "peak_dBFS", "LRA")
+                       if isinstance(summ.get(k), (int, float)) and not isinstance(summ.get(k), bool)}
+    sentences = rep.get("sentences")
+    for s in sentences if isinstance(sentences, list) else []:
+        if isinstance(s, dict) and s.get("flag"):
+            takes = s.get("takes") if isinstance(s.get("takes"), list) else []
+            pick = s.get("chosen") if isinstance(s.get("chosen"), int) else 0
+            take = takes[pick] if 0 <= pick < len(takes) and isinstance(takes[pick], dict) else {}
+            sim = take.get("sim")
+            item["flagged"].append({"n": s.get("n") if isinstance(s.get("n"), int) else None,
+                                    "who": str(s.get("who") or ""), "text": str(s.get("text") or ""),
+                                    "heard": str(take.get("heard") or ""), "sim": sim if isinstance(sim, (int, float)) else None})
+            if len(item["flagged"]) >= 200:
+                break
 
 
 def _audio_parts(ep):
@@ -402,10 +433,10 @@ def append_note(ep, entry):
 
 def read_notes(ep, limit=20):
     """The notes this page left in NOTES.md, newest first, with their text exactly as written."""
-    f = Path(ep) / "NOTES.md"
-    if not f.is_file() or f.is_symlink():
+    got = read_text(ep, "NOTES.md", 1024 * 1024)
+    if got is None:
         return []
-    lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = got[0].splitlines()
     notes, i = [], 0
     while i < len(lines):
         h = HEADING.fullmatch(lines[i])

@@ -144,12 +144,31 @@ def public(cfg, path):
     return http.call_json("GET", cfg["station"]["api"].rstrip("/") + path, timeout=20)
 
 
+MAX_AIR_FILE = 4 * 1024 * 1024
+
+
+def read_plain(f, limit=MAX_AIR_FILE):
+    """A file in the air folder, read without following a link or waiting on a pipe, and refused when it is
+    bigger than LIMIT. The web page reads these files too, so a link or a FIFO left there must not leak or hang."""
+    try:
+        fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise SystemExit(f"{f}: can't read it ({e.strerror or e})")
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise SystemExit(f"{f}: not a plain file")
+        raw = fh.read(limit + 1)
+    if len(raw) > limit:
+        raise SystemExit(f"{f}: bigger than {limit // (1024 * 1024)} MB")
+    return raw.decode("utf-8", errors="replace")
+
+
 def manifest(d):
     """The upload record, checked: parts 1..N in order, no file twice."""
     f = d / "jingles.json"
-    if not f.exists():
+    if not f.exists() and not f.is_symlink():
         return None
-    m = json.loads(f.read_text())
+    m = json.loads(read_plain(f))
     parts = m.get("parts") or []
     if [p.get("part") for p in parts] != list(range(1, len(parts) + 1)):
         raise SystemExit(f"{f}: parts must be 1..N in order")
@@ -371,9 +390,9 @@ def _archived(d):
     if not best:
         return None
     try:
-        m = json.loads(best[1].read_text())
+        m = json.loads(read_plain(best[1]))
         return m if isinstance(m, dict) and isinstance(m.get("parts"), list) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, SystemExit):
         return None
 
 
@@ -392,13 +411,15 @@ def _alive(pid):
 def episode_status(ep):
     """What the episode's air/ folder says, read only (never takes the lock): the upload record, the presses,
     STOP, who holds run.lock, and the air log. `air status` and the web page both read this."""
+    if (Path(ep) / "air").is_symlink():
+        raise SystemExit(f"{Path(ep) / 'air'}: the air folder is a link; not reading through it")
     d = Path(ep).resolve() / "air"
     out = {"uploaded": manifest(d) if d.is_dir() else None, "pressed_raw": None, "pressed": [], "stop": False,
            "holder": None, "log": False, "log_tail": [], "events": []}
     out["archived"] = _archived(d) if d.is_dir() and not out["uploaded"] else None
     pressed = d / "pressed.json"
-    if pressed.exists():
-        out["pressed_raw"] = pressed.read_text().strip()
+    if pressed.exists() or pressed.is_symlink():
+        out["pressed_raw"] = read_plain(pressed).strip()
         try:
             got = json.loads(out["pressed_raw"] or "[]")
             out["pressed"] = [p for p in got if isinstance(p, dict)] if isinstance(got, list) else []
@@ -406,15 +427,15 @@ def episode_status(ep):
             pass
     out["stop"] = (d / "STOP").exists()
     lockf = d / "run.lock"
-    if lockf.exists():
-        parts = lockf.read_text().split()
+    if lockf.exists() and not lockf.is_symlink():
+        parts = read_plain(lockf, 4096).split()
         # A live pid is not proof (pids are reused): ask the kernel whether the lock is held, when it can say.
         if parts and _alive(parts[0]) and _flock_held(lockf) is not False:
             out["holder"] = {"pid": parts[0], "what": " ".join(parts[1:2]), "since": lockf.stat().st_mtime}
     logf = d / "air.log"
-    if logf.exists():
+    if logf.exists() or logf.is_symlink():
         out["log"] = True
-        lines = logf.read_text().splitlines(keepends=True)
+        lines = read_plain(logf).splitlines(keepends=True)
         out["log_tail"] = lines[-8:]
         events = []
         for line in lines:

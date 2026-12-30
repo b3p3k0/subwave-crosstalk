@@ -234,3 +234,108 @@ def test_the_episode_reads_write_nothing(page):
     for tab in episodes.TAB_NAMES:
         page.req("GET", f"/api/ui/episode?episode={day(1)}&tab={tab}", cookie=cookie)
     assert sorted((p.relative_to(ep).as_posix(), p.stat().st_mtime_ns) for p in ep.rglob("*")) == before
+
+
+# ---------------------------------------------------------------- from the U3 review (codex, 2026-12-30)
+
+def test_air_files_behind_links_or_pipes_never_leak_or_hang(page, tmp_path):
+    secret = tmp_path / "secret.log"
+    secret.write_text(json.dumps({"t": "x", "step": "run start", "note": "the secret"}) + "\n")
+    a = episode(page.root, day(0))
+    os.symlink(secret, a / "air" / "air.log")
+    b = episode(page.root, day(1))
+    os.mkfifo(b / "air" / "air.log")
+    c = page.root / day(2)
+    c.mkdir()
+    os.symlink(tmp_path, c / "air")
+    cookie, _ = page.sign_in()
+    code, d = page.req("GET", "/api/ui/episodes", cookie=cookie)
+    assert code == 200 and "the secret" not in json.dumps(d)
+    assert all(r.get("error") for r in d["episodes"])
+    for name in (day(0), day(1), day(2)):
+        code, t = page.req("GET", f"/api/ui/episode?episode={name}&tab=air", cookie=cookie)
+        assert code == 200 and t.get("error") and "the secret" not in json.dumps(t)
+    code, t = page.req("GET", "/api/ui/today", cookie=cookie)
+    assert code == 200 and "the secret" not in json.dumps(t)
+
+
+def test_plan_notes_and_marker_behind_links_or_pipes_are_skipped(page, tmp_path):
+    ep = example_at(page.root, day(1))
+    secret = tmp_path / "s.json"
+    secret.write_text(json.dumps({"stage": "the secret", "out": "/x"}))
+    (ep / "air").mkdir(exist_ok=True)
+    os.symlink(secret, ep / "air" / "sources.json")
+    os.mkfifo(ep / "PLAN.md")
+    os.mkfifo(ep / "NOTES.md")
+    cookie, _ = page.sign_in()
+    code, d = page.req("GET", "/api/ui/episodes", cookie=cookie)
+    assert code == 200 and "the secret" not in json.dumps(d)
+    for tab in ("plan", "sources"):
+        code, t = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab={tab}", cookie=cookie)
+        assert code == 200 and "the secret" not in json.dumps(t), tab
+    assert episodes.sources_stage(ep) is None and episodes.read_notes(ep) == [] and not episodes.topics_chosen(ep)
+
+
+def test_drafts_with_long_random_seeds_are_listed(page):
+    ep = example_at(page.root, day(1))
+    (ep / "writing" / "part1-s2147483647.txt").write_text("HARRIET: hello\n")
+    cookie, _ = page.sign_in()
+    d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=drafts", cookie=cookie)[1]
+    assert 2147483647 in [x["seed"] for x in d["drafts"]]
+
+
+def test_a_tag_from_another_parts_plan_is_reported(page):
+    ep = example_at(page.root, day(1))
+    (ep / "plans" / "part2.json").write_text(json.dumps({"part": "part2", "facts": "E-1 Something else."}))
+    (ep / "script" / "part2.txt").write_text("HARRIET: Borrowed [D-1] and own [E-1].\n")
+    cookie, _ = page.sign_in()
+    f = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=facts", cookie=cookie)[1]
+    assert {"part": 2, "id": "D-1"} in f["notInPlan"] and {"part": 2, "id": "E-1"} not in f["notInPlan"]
+
+
+def test_tags_in_note_lines_are_not_counted():
+    assert episodes.tags_in("# old line [Z-1]\nHARRIET: said [D-1]\n  # [Z-2]") == ["D-1"]
+
+
+def test_a_part_heard_before_a_stop_counts_as_aired(page):
+    episode(page.root, day(-1), log=[{"t": "a", "step": "run start", "parts": 2, "air_date": day(-1)},
+                                     {"t": "b", "step": "ON AIR", "part": 1}, {"t": "c", "step": "STOPPED", "reason": "x"}])
+    cookie, _ = page.sign_in()
+    row = page.req("GET", "/api/ui/episodes", cookie=cookie)[1]["episodes"][0]
+    assert row["status"].startswith("aired, 1 of 2")
+
+
+def test_the_limit_counts_today_once_it_has_aired(page, monkeypatch):
+    from crosstalk.ui import server as ui
+    monkeypatch.setattr(ui, "MAX_LISTED", 2)
+    episode(page.root, day(0), log=[{"t": "x", "step": "run start", "parts": 2, "air_date": day(0)},
+                                    {"t": "y", "step": "run done"}])
+    for off in (-1, -2, -3):
+        (page.root / day(off)).mkdir()
+    cookie, _ = page.sign_in()
+    d = page.req("GET", "/api/ui/episodes", cookie=cookie)[1]
+    assert [r["episode"] for r in d["episodes"]] == [day(0), day(-1)] and d["olderHidden"] == 2
+
+
+def test_an_odd_report_spoils_only_its_own_part(page):
+    ep = example_at(page.root, day(1))
+    (ep / "audio" / "part2").mkdir()
+    (ep / "audio" / "part2" / "report.json").write_text(json.dumps({"summary": [], "sentences": 40}))
+    (ep / "audio" / "part3").mkdir()
+    (ep / "audio" / "part3" / "report.json").write_text(json.dumps({"summary": {"sentences": 3}, "sentences": [
+        {"flag": True, "chosen": "x", "takes": "nope"}]}))
+    cookie, _ = page.sign_in()
+    code, d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=audio", cookie=cookie)
+    assert code == 200 and not d.get("error")
+    by = {p["part"]: p for p in d["parts"]}
+    assert by[1]["summary"]["sentences"] == 40 and by[2]["summary"] == {} and by[3]["flagged"][0]["heard"] == ""
+
+
+def test_a_tab_reads_at_most_its_byte_budget(page, monkeypatch):
+    monkeypatch.setattr(episodes, "MAX_TAB_BYTES", 5000)
+    ep = example_at(page.root, day(1))
+    for n in range(1, 9):
+        (ep / "review" / f"r{n}.md").write_text("x" * 3000)
+    cookie, _ = page.sign_in()
+    d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=review", cookie=cookie)[1]
+    assert sum(len(f["text"]) for f in d["files"]) <= 5000 and any(f["truncated"] for f in d["files"])

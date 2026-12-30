@@ -106,7 +106,7 @@ function markdown(src) {
       i += 1;
       continue;
     }
-    if (line.trim().startsWith("|") && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+    if (line.trim().startsWith("|") && i + 1 < lines.length && /^\s*(?:\|\s*)?:?-{2,}/.test(lines[i + 1])) {
       const wrap = el("div", "table-wrap");
       const t = el("table", "table md-table");
       const head = el("tr");
@@ -470,7 +470,7 @@ const TAB = {
 
   audio(d, box) {
     if (!d.parts.length) {
-      box.appendChild(empty("No recordings yet", "crosstalk record writes each part to audio/partN/."));
+      box.appendChild(empty("No recordings yet", "crosstalk render writes each part to audio/partN/."));
       return;
     }
     for (const p of d.parts) {
@@ -612,6 +612,7 @@ function openListen(n, name) {
 }
 
 let tabData = null;
+let tabBusy = false;       // a refresh is on its way: the next one waits rather than replace it
 
 function drawTab() {
   const box = $("tabBody");
@@ -623,7 +624,15 @@ function drawTab() {
   const err = $("tabError");
   err.hidden = !tabData.error;
   err.textContent = tabData.error || "";
-  if (TAB[view.tab]) TAB[view.tab](tabData, box);
+  if (!TAB[view.tab]) return;
+  try {
+    TAB[view.tab](tabData, box);
+  } catch (e) {          // a tab the server could only partly read: keep its error, say what's missing
+    if (!tabData.error) {
+      err.hidden = false;
+      err.textContent = `Can't show this tab: ${e.message}`;
+    }
+  }
 }
 
 function epLede() {
@@ -635,8 +644,10 @@ function epLede() {
 }
 
 async function loadTab(quiet) {
+  if (quiet && tabBusy) return;
   const mine = ++ask;
   const { ep, tab } = view;
+  tabBusy = true;
   if (!quiet) {
     tabData = null;
     drawTab();
@@ -653,6 +664,8 @@ async function loadTab(quiet) {
     err.hidden = false;
     err.textContent = e.message === "not found" ? `There's no episode folder for ${ep}.` : `Can't read this tab (${e.message}).`;
     if (!quiet) $("tabBody").replaceChildren();
+  } finally {
+    if (mine === ask) tabBusy = false;
   }
 }
 
