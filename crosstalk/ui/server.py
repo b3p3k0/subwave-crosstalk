@@ -38,6 +38,7 @@ EVENT_FIELDS = ("t", "step", "part", "parts", "air_date", "reason", "note", "err
 MAX_THREADS = 32
 MAX_LISTED = 100           # aired episodes in the list; older ones are counted, not shown
 SEEN_DAYS = 14             # Outlets: research from this many days back counts as recent
+MAX_CHECK_SHOWN = 400      # facts sent with an episode's outlet check (marked ones first; counts cover all)
 READ_TIMEOUT = 15
 # A reverse proxy adds one of these. Seeing one on a page that has no password means the page is being
 # served to someone who isn't on this machine.
@@ -766,13 +767,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Each fact's sources marked against the lists, for the Facts and Script tabs."""
         try:
             lists = outlets.read(outlets.path_of(self.st.cfg))
+            facts, problems = outlets.check(ep, lists)
         except outlets.OutletError as e:
-            return {"error": self._plain(e), "facts": []}
-        facts = outlets.check(ep, lists)
-        return {"preferredOnly": lists["preferred_only"],
+            return {"error": self._plain(e), "facts": [], "total": 0, "marked": 0}
+        marked = [f for f in facts if f["marks"]]
+        shown = (marked + [f for f in facts if not f["marks"]])[:MAX_CHECK_SHOWN]     # marked ones always first
+        return {"preferredOnly": lists["preferred_only"], "total": len(facts), "marked": len(marked),
+                "incomplete": [self._plain(p) for p in problems],
                 "facts": [{"id": f["id"], "fact": f["fact"][:600], "from": f["from"], "marks": f["marks"],
                            "sources": [{k: (v[:400] if isinstance(v, str) else v) for k, v in src.items()}
-                                       for src in f["sources"]]} for f in facts[:400]]}
+                                       for src in f["sources"]]} for f in shown]}
 
     def _outlets_out(self, lists=None):
         path = outlets.path_of(self.st.cfg)
@@ -782,15 +786,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except outlets.OutletError as e:
             return dict(out, error=self._plain(e), preferredOnly=False, preferred=[], banned=[], seen=[])
         out.update(preferredOnly=lists["preferred_only"], preferred=lists["preferred"], banned=lists["banned"])
+        out["seenDays"] = SEEN_DAYS
         try:
             ac = air.air_cfg(self.st.cfg)
+            out["timezone"] = ac["tz"].key
             today = dt.datetime.now(ac["tz"]).date()
 
             def aired(ep):
-                _, rows, _ = self._air_read(ep, ac)
-                return {r["part"]: r["state"] for r in rows or []}
-            out["seen"] = outlets.seen(self.st.episodes, lists, today, SEEN_DAYS, aired)
-            out["seenDays"] = SEEN_DAYS
+                _, rows, err = self._air_read(ep, ac)
+                return None if err else {r["part"]: r["state"] for r in rows or []}     # None: can't tell
+            out["seen"], problems = outlets.seen(self.st.episodes, lists, today, SEEN_DAYS, aired)
+            out["seenIncomplete"] = [self._plain(p) for p in problems]
+        except SystemExit as e:                     # the [air] settings: the lists still show
+            out["seen"], out["seenError"] = [], f"The [air] part of the config needs fixing: {e}."
         except Exception as e:                      # the lists still show when research can't be read
             out["seen"], out["seenError"] = [], f"Can't read recent research: {self._plain(e)}"
         return out

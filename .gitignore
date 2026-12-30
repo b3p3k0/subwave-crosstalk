@@ -1,5 +1,7 @@
 # your station's config and login stay local
 crosstalk.toml
+outlets.toml
+.outlets.toml.lock
 *.env
 .env
 # renders and model output

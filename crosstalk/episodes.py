@@ -3,6 +3,7 @@
 left for the producer.
 
 Folders are named for their air date (YYYY-MM-DD), as `crosstalk new` makes them."""
+import contextlib
 import contextvars
 import datetime as dt
 import fnmatch
@@ -172,6 +173,17 @@ MAX_TAB_BYTES = 4 * 1024 * 1024     # all the files one tab reads, together
 MAX_NOTES_FILE = 16 * 1024 * 1024   # NOTES.md is read whole (about 8,000 page notes) or not at all
 MAX_NOTE_SHOWN = 4000
 _budget = contextvars.ContextVar("tab_budget", default=None)
+
+
+@contextlib.contextmanager
+def budget(n):
+    """Reads inside share N bytes; the yielded [left, cut] says afterwards whether anything was cut off."""
+    left = [n, False]
+    token = _budget.set(left)
+    try:
+        yield left
+    finally:
+        _budget.reset(token)
 TAB_NAMES = ("plan", "facts", "drafts", "script", "review", "audio", "air", "sources")
 PLAN_NAME = re.compile(r"part([1-9]\d?)\.json", re.ASCII)
 SCRIPT_NAME = re.compile(r"part([1-9]\d?)\.txt", re.ASCII)

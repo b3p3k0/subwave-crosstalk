@@ -354,12 +354,17 @@ const TAB = {
     const byId = outletsById(d);
     const oc = d.outlets || {};
     const marked = (oc.facts || []).filter((f) => f.marks.length);
-    const sum = el("div", oc.error || marked.length ? "alert" : "alert calm");
+    const incomplete = oc.incomplete || [];
+    const sum = el("div", oc.error || oc.marked || incomplete.length ? "alert" : "alert calm");
     if (oc.error) sum.textContent = `Outlet check: ${oc.error}`;
-    else sum.textContent = `Outlet check (preferred only ${oc.preferredOnly ? "on" : "off"}): `
-      + (marked.length ? `${marked.length} of ${(oc.facts || []).length} facts marked: `
-        + marked.map((f) => `${f.id} (${f.marks.join("; ")})`).join(" · ")
-        : `nothing marked in ${(oc.facts || []).length} facts.`) + " Edit the lists on the Outlets page.";
+    else {
+      const shown = marked.slice(0, 40).map((f) => `${f.id} (${f.marks.join("; ")})`).join(" · ");
+      sum.textContent = `Outlet check (preferred only ${oc.preferredOnly ? "on" : "off"}): `
+        + (oc.marked ? `${oc.marked} of ${oc.total} facts marked: ${shown}${oc.marked > 40 ? " · …" : ""}.`
+          : `nothing marked in ${oc.total} facts.`)
+        + (incomplete.length ? ` Incomplete, so not a pass: ${incomplete.join("; ")}.` : "")
+        + " Edit the lists on the Outlets page.";
+    }
     box.appendChild(sum);
     const card = el("div", "doc");
     const head = el("div", "card-head");
@@ -448,6 +453,10 @@ const TAB = {
           el("p", "", p.facts[id] || "Not in this part's plan: check it before air."));
         const o = byId[id];
         side.appendChild(el("div", "k", "Sources"));
+        if (d.outlets && d.outlets.error) {
+          side.appendChild(el("p", "note-text err", `Can't check outlets: ${d.outlets.error}`));
+          return;
+        }
         if (!o) {
           side.appendChild(el("p", "note-text", "Not on the fact sheet (FACTS.md) or in a plan with its sources."));
           return;

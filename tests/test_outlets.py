@@ -114,7 +114,7 @@ def test_a_linked_file_is_never_read_or_written(tmp_path):
 # ---------------------------------------------------------------- facts and the check
 
 def test_the_example_facts_and_their_sources():
-    facts = {f["id"]: f for f in outlets.episode_facts(EXAMPLE)}
+    facts = {f["id"]: f for f in outlets.episode_facts(EXAMPLE)[0]}
     assert sorted(facts) == ["D-1", "D-2", "D-3", "D-4", "D-5", "D-6"]
     assert [outlets.key_of(p) for p in facts["D-3"]["sources"]] == ["congress.gov", "AP"]
     assert facts["D-5"]["from"] == "FACTS.md"
@@ -124,16 +124,16 @@ def test_a_fact_only_in_a_plan_takes_its_sources_from_the_bracket(tmp_path):
     ep = tmp_path / "ep"
     shutil.copytree(EXAMPLE, ep)
     (ep / "plans" / "part2.json").write_text(json.dumps({"facts": "E-1 The ferry runs twice a day. (County ferry office; https://ferry.example/times)"}))
-    f = {x["id"]: x for x in outlets.episode_facts(ep)}["E-1"]
+    f = {x["id"]: x for x in outlets.episode_facts(ep)[0]}["E-1"]
     assert f["fact"] == "The ferry runs twice a day." and [outlets.key_of(p) for p in f["sources"]] == ["County ferry office", "ferry.example"]
 
 
 def test_the_check_marks_banned_and_missing_preferred():
-    out = {f["id"]: f for f in outlets.check(EXAMPLE, lists(preferred=["congress.gov"], banned=["*.aasm.org"], only=True))}
+    out = {f["id"]: f for f in outlets.check(EXAMPLE, lists(preferred=["congress.gov"], banned=["*.aasm.org"], only=True))[0]}
     assert out["D-3"]["marks"] == []
     assert any("banned outlet: *.aasm.org" in m for m in out["D-5"]["marks"])
     assert all("no preferred outlet" in " ".join(out[i]["marks"]) for i in ("D-1", "D-2", "D-4", "D-6"))
-    off = {f["id"]: f for f in outlets.check(EXAMPLE, lists(banned=["*.aasm.org"]))}
+    off = {f["id"]: f for f in outlets.check(EXAMPLE, lists(banned=["*.aasm.org"]))[0]}
     assert [i for i, f in off.items() if f["marks"]] == ["D-5"]
 
 
@@ -143,8 +143,9 @@ def test_seen_lists_outlets_on_neither_list_with_their_facts(tmp_path):
     shutil.copytree(EXAMPLE, ep)
     old = root / day(-30)
     shutil.copytree(EXAMPLE, old)
-    rows = outlets.seen(root, lists(preferred=["congress.gov"]), dt.datetime.now(UTC).date(), 14,
-                        aired=lambda e: {1: "finished"})
+    rows, problems = outlets.seen(root, lists(preferred=["congress.gov"]), dt.datetime.now(UTC).date(), 14,
+                                  aired=lambda e: {1: "finished"})
+    assert problems == []
     by = {r["address"]: r for r in rows}
     assert "congress.gov" not in by and "AP" in by
     ap = by["AP"]
@@ -226,3 +227,136 @@ def test_a_broken_outlets_file_shows_its_error_and_nothing_breaks(page):
     assert code == 200 and d["error"]
     code, f = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=facts", cookie=cookie)
     assert code == 200 and f["outlets"]["error"] and f["facts"]
+
+
+# ---------------------------------------------------------------- from the U4 review (codex, 2026-12-30)
+
+def test_more_entries_than_allowed_is_an_error_not_a_quiet_cut(tmp_path):
+    f = tmp_path / "outlets.toml"
+    f.write_text("banned = [" + ", ".join(f'"b{i}.example"' for i in range(outlets.MAX_ENTRIES + 1)) + "]\n")
+    with pytest.raises(outlets.OutletError, match="at most"):
+        outlets.read(f)
+    with pytest.raises(outlets.OutletError):
+        outlets.prefer(f, "x.example")
+    assert f.read_text().count(".example") == outlets.MAX_ENTRIES + 1          # nothing was lost
+
+
+@pytest.mark.parametrize("piece", ["see https://county.gov, page 2", "<https://county.gov>", "the county.gov.",
+                                   "County (county.gov)", "https://other.example/x and county.gov",
+                                   "HTTPS://WWW.COUNTY.GOV/x", "[county](https://county.gov/a)"])
+def test_domains_are_found_however_they_are_written(piece):
+    assert outlets.matches("county.gov", piece)
+
+
+def test_names_ignore_links_in_any_case_and_collapse_spaces():
+    assert not outlets.matches("AP", "HTTPS://other.example/AP-story")
+    assert outlets.address_of("Associated   Press") == "Associated Press"
+    assert outlets.matches("Associated Press", "the Associated \n Press")
+    assert outlets.address_of("county.gov?topic=x") == "county.gov"
+    assert outlets.address_of("county.gov#top") == "county.gov"
+
+
+def test_a_missing_or_broken_episode_is_not_a_pass(tmp_path):
+    with pytest.raises(outlets.OutletError):
+        outlets.check(tmp_path / "nope", lists())
+    ep = tmp_path / "ep"
+    shutil.copytree(EXAMPLE, ep)
+    (ep / "plans" / "part2.json").write_text("{broken")
+    facts, problems = outlets.check(ep, lists())
+    assert facts and any("part2.json" in p for p in problems)
+    assert run_cli(tmp_path, "check", str(ep)) == 1
+
+
+def test_a_fact_sheet_too_big_is_not_a_pass(tmp_path, monkeypatch):
+    monkeypatch.setattr(outlets.episodes, "MAX_TEXT", 500)
+    ep = tmp_path / "ep"
+    shutil.copytree(EXAMPLE, ep)
+    assert outlets.check(ep, lists())[1]
+
+
+def test_a_linked_or_odd_lists_file_is_refused(tmp_path):
+    f = tmp_path / "outlets.toml"
+    os.mkfifo(f)
+    with pytest.raises(outlets.OutletError):
+        outlets.read(f)
+
+
+def test_the_writer_never_makes_a_file_it_cannot_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(outlets, "MAX_FILE", 2000)
+    f = tmp_path / "outlets.toml"
+    with pytest.raises(outlets.OutletError, match="bigger than"):
+        for i in range(100):
+            outlets.ban(f, f"b{i}.example", why="x" * 150)
+    outlets.read(f)
+
+
+@pytest.mark.parametrize("text,msg", [('preferred_only = "true"\n', "true or false"),
+                                      ('preferred = [{address = ["a.example"]}]\n', "must be text"),
+                                      ('preferred = ["a.example"]\nbanned = ["A.example"]\n', "both lists")])
+def test_the_file_is_read_strictly(tmp_path, text, msg):
+    f = tmp_path / "outlets.toml"
+    f.write_text(text)
+    with pytest.raises(outlets.OutletError, match=msg):
+        outlets.read(f)
+
+
+def test_tables_with_escaped_pipes_and_empty_cells():
+    text = "| ID | Fact | Sources |\n|---|---|---|\n| D-1 | a \\| b | county.gov |\n| D-2 | c | |\n\n" \
+           "| ID | Sources |\n|--|--|\n| D-3 | AP |\n"
+    rows = outlets.sheet_facts(text)
+    assert rows == [("D-1", "a | b", "county.gov"), ("D-2", "c", ""), ("D-3", "", "AP")]
+    marked = outlets.check_facts([{"id": "D-2", "fact": "c", "sources": [], "from": "x"}], lists())
+    assert marked[0]["marks"] == ["no source given"]
+
+
+def test_plan_brackets_may_nest():
+    assert outlets.last_bracket("News. (County (primary); AP)") == ("News.", "County (primary); AP")
+    assert outlets.split_sources("County (primary); AP") == ["County (primary)", "AP"]
+
+
+def test_many_sources_are_marked_not_dropped():
+    f = {"id": "D-1", "fact": "x", "sources": [f"s{i}.example" for i in range(outlets.MAX_SOURCES + 1)], "from": "x"}
+    assert any("more than" in m for m in outlets.check_facts([f], lists())[0]["marks"])
+
+
+def test_seen_stays_near_today_and_counts_a_fact_once_per_outlet(tmp_path):
+    root = tmp_path / "episodes"
+    for name in (day(0), day(100)):
+        ep = root / name
+        (ep / "plans").mkdir(parents=True)
+        (ep / "plans" / "part1.json").write_text(json.dumps({"facts": "E-1 X. (https://a.example/1; https://a.example/2)"}))
+    rows, _ = outlets.seen(root, lists(), dt.datetime.now(UTC).date(), 14, aired=lambda e: None)
+    assert [(r["address"], r["count"]) for r in rows] == [("a.example", 1)]
+    assert rows[0]["facts"][0]["aired"] is None
+
+
+def test_regexes_stay_fast_on_long_input():
+    import time
+    for piece in ["a" * 20000 + ".", "(" * 8000 + "x", "a-" * 10000, "Associated" + " " * 3000 + "Pressx"]:
+        t = time.perf_counter()
+        outlets.hosts_in(piece)
+        outlets.key_of(piece)
+        outlets.matches("Associated Press News", piece)
+        assert time.perf_counter() - t < 0.5, piece[:20]
+
+
+def test_the_page_survives_broken_air_settings(page):
+    page.st.cfg["air"] = {"timezone": "UTC"}
+    cookie, csrf = page.sign_in()
+    code, d = page.req("GET", "/api/ui/outlets", cookie=cookie)
+    assert code == 200 and d["seenError"]
+    code, d = page.req("POST", "/api/ui/outlets", {"op": "ban", "address": "x.example"}, cookie=cookie, csrf=csrf)
+    assert code == 200 and d["ok"] and d["banned"][0]["address"] == "x.example"
+
+
+def test_the_web_check_counts_every_fact_and_puts_marked_ones_first(page, monkeypatch):
+    from crosstalk.ui import server as ui
+    monkeypatch.setattr(ui, "MAX_CHECK_SHOWN", 3)
+    ep = page.root / day(1)
+    (ep / "plans").mkdir(parents=True)
+    lines = "\n".join(f"E-{i} Fact {i}. (ok.example)" for i in range(1, 8)) + "\nE-8 Bad. (bad.example)"
+    (ep / "plans" / "part1.json").write_text(json.dumps({"facts": lines}))
+    cookie, csrf = page.sign_in()
+    page.req("POST", "/api/ui/outlets", {"op": "ban", "address": "bad.example"}, cookie=cookie, csrf=csrf)
+    d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=facts", cookie=cookie)[1]["outlets"]
+    assert d["total"] == 8 and d["marked"] == 1 and d["facts"][0]["id"] == "E-8" and len(d["facts"]) == 3

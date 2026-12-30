@@ -32,8 +32,10 @@ function emptyRow(cols, text) {
 
 function render(d) {
   data = d;
+  if (d.timezone) stationZone = d.timezone;
   const err = $("outError");
-  const msg = d.error || d.seenError || "";
+  const msg = d.error || d.seenError
+    || ((d.seenIncomplete || []).length ? `Seen in research is incomplete: ${d.seenIncomplete.join("; ")}` : "");
   err.hidden = !msg;
   err.textContent = msg;
   const sw = $("onlySwitch");
@@ -47,7 +49,10 @@ function render(d) {
 
   const pref = $("prefRows");
   pref.replaceChildren();
-  if (!d.preferred.length) pref.appendChild(emptyRow(4, "None yet. Research may cite anything that isn't banned."));
+  if (!d.preferred.length) {
+    pref.appendChild(emptyRow(4, d.preferredOnly ? "None yet, and Preferred only is on: the check will mark every fact."
+      : "None yet. Research may cite anything that isn't banned."));
+  }
   for (const e of d.preferred) {
     const tr = el("tr");
     tr.append(el("td", "ep-title", e.name || "—"), el("td", "num", e.address), el("td", "", e.why || ""));
@@ -126,7 +131,8 @@ function renderSeen(d) {
         others.appendChild(badge("none", "danger"));
       }
       r.appendChild(others);
-      const air = f.aired.length ? `part ${f.aired.join(", ")}` : f.usedIn.length ? `in part ${f.usedIn.join(", ")}, not aired` : "not used";
+      const air = f.aired === null ? (f.usedIn.length ? `in part ${f.usedIn.join(", ")}; can't tell if it aired` : "not used")
+        : f.aired.length ? `part ${f.aired.join(", ")}` : f.usedIn.length ? `in part ${f.usedIn.join(", ")}, not aired` : "not used";
       r.appendChild(el("td", "num", air));
       tb.appendChild(r);
     }
