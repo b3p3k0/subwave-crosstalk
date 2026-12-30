@@ -681,13 +681,14 @@ function length(sec) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function openListen(n, name) {
+function openListen(n, name, kind) {
   const d = $("listenDialog");
   const a = $("listenAudio");
   text("listenTitle", `Part ${n} · listen · ${longDate(view.ep)}`);
-  text("listenNote", `Playing ${name || "the recording"} from this machine, as the recorder made it. `
-    + "The station levels uploads itself.");
-  a.src = `/api/ui/part?episode=${encodeURIComponent(view.ep)}&part=${n}&kind=audio`;
+  text("listenNote", kind === "upload"
+    ? `Playing ${name}: the very file upload would send.`
+    : `Playing ${name || "the recording"} from this machine, as the recorder made it. The station levels uploads itself.`);
+  a.src = `/api/ui/part?episode=${encodeURIComponent(view.ep)}&part=${n}&kind=${kind === "upload" ? "upload" : "audio"}`;
   d.showModal();
   a.play().catch(() => {});
 }

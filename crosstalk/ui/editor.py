@@ -2,15 +2,19 @@
 """The page's plain text editor: the few files a person edits by hand in an episode folder.
 
 A file is read whole (strict UTF-8, at most MAX_EDIT bytes) with a version, its checksum. A save names the version it
-started from and is refused when the file has changed since, because the producer may be writing it too. Writes are
-atomic (a temporary file, then a rename), never through a link, and never outside the episode folder.
+started from and is refused when the file has changed since, because the producer may be writing it too. Saves from
+the page take a lock per file; the producer takes none, so a write of theirs landing between our check and our rename
+can still be replaced (a window of milliseconds). Writes are atomic (a temporary file, then a rename), made through
+folder handles opened without following links, so never through a link and never outside the episode folder.
 """
+import errno
 import hashlib
 import json
 import os
 import re
 import secrets
 import stat
+import threading
 from pathlib import Path
 
 MAX_EDIT = 256 * 1024
@@ -37,30 +41,52 @@ def check_name(rel):
     return n
 
 
-def _folder(ep, rel):
-    """The folder REL lives in: the episode folder or one of its own subfolders, never reached through a link."""
-    ep = Path(ep)
-    if ep.is_symlink() or not ep.is_dir():
-        raise ValueError("the episode folder is missing or a link")
-    parent = (ep / rel).parent
-    if parent != ep and (parent.is_symlink() or (parent.exists() and not parent.is_dir())):
-        raise ValueError(f"{parent.name}/ is a link or a file: not writing through it")
-    return parent
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_locks = {}
+_locks_lock = threading.Lock()
 
 
-def read(ep, rel):
-    """(text, version) for EP/REL, or (None, None) when it doesn't exist yet."""
-    check_name(rel)
-    _folder(ep, rel)
-    f = Path(ep) / rel
+def _lock_for(key):
+    with _locks_lock:
+        return _locks.setdefault(key, threading.Lock())
+
+
+def _open_dir(ep, rel, create=False):
+    """A handle on the folder REL lives in, opened one step at a time without following a link, so a folder
+    swapped for a link while we work is never written through. None when it doesn't exist and CREATE is off."""
     try:
-        fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(ep, DIR_FLAGS)
+    except OSError:
+        raise ValueError("the episode folder is missing or a link")
+    for name in Path(rel).parts[:-1]:
+        try:
+            nfd = os.open(name, DIR_FLAGS, dir_fd=fd)
+        except FileNotFoundError:
+            if not create:
+                os.close(fd)
+                return None
+            try:
+                os.mkdir(name, 0o755, dir_fd=fd)
+                nfd = os.open(name, DIR_FLAGS, dir_fd=fd)
+            except OSError:
+                os.close(fd)
+                raise ValueError(f"{name}/ is a link or a file: not writing through it")
+        except OSError:
+            os.close(fd)
+            raise ValueError(f"{name}/ is a link or a file: not writing through it")
+        os.close(fd)
+        fd = nfd
+    return fd
+
+
+def _read_at(dfd, rel):
+    name = Path(rel).name
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
     except FileNotFoundError:
-        if f.is_symlink():
-            raise ValueError(f"{rel} is a link: the page doesn't follow it")
         return None, None
     except OSError as e:
-        if f.is_symlink():
+        if e.errno == errno.ELOOP:
             raise ValueError(f"{rel} is a link: the page doesn't follow it")
         raise ValueError(f"{rel}: can't read it ({e.strerror or e})")
     with os.fdopen(fd, "rb") as fh:
@@ -76,9 +102,25 @@ def read(ep, rel):
     return text, version_of(raw)
 
 
+def read(ep, rel):
+    """(text, version) for EP/REL, or (None, None) when it doesn't exist yet."""
+    check_name(rel)
+    dfd = _open_dir(ep, rel)
+    if dfd is None:
+        return None, None
+    try:
+        return _read_at(dfd, rel)
+    finally:
+        os.close(dfd)
+
+
+def _no_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
 def check_plan(text, n):
     try:
-        plan = json.loads(text)
+        plan = json.loads(text, parse_constant=_no_constant)
     except ValueError as e:
         raise ValueError(f"the plan isn't valid JSON: {e}")
     if not isinstance(plan, dict):
@@ -95,7 +137,8 @@ def check_plan(text, n):
             raise ValueError(f'"{key}" is a list of speaker tags, like ["BEA", "WES"]')
     if "sides" in plan and not isinstance(plan["sides"], dict):
         raise ValueError('"sides" is an object: each guest tag and the side they argue')
-    if "facts" in plan and not isinstance(plan["facts"], (str, list)):
+    facts = plan.get("facts", "")
+    if not (isinstance(facts, str) or isinstance(facts, list) and all(isinstance(x, str) for x in facts)):
         raise ValueError('"facts" is text, one fact per line with its ID first')
 
 
@@ -113,27 +156,30 @@ def save(ep, rel, text, version):
         raise ValueError(f"at most {MAX_EDIT // 1024} KB")
     if rel.startswith("plans/"):
         check_plan(text, n)
-    parent = _folder(ep, rel)
-    _, have = read(ep, rel)
-    if have != version:
-        raise Conflict(f"{rel} changed since you opened it (the producer may be working on it): "
-                       "copy your text somewhere, reload, and look again")
-    parent.mkdir(exist_ok=True)
-    f = Path(ep) / rel
-    tmp = parent / f".{f.name}.{secrets.token_hex(4)}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, f)
-    except BaseException:
+    with _lock_for(str(Path(ep).resolve() / rel)):        # two saves from the page never both win
+        dfd = _open_dir(ep, rel, create=True)
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+            _, have = _read_at(dfd, rel)
+            if have != version:
+                raise Conflict(f"{rel} changed since you opened it (the producer may be working on it): "
+                               "copy your text somewhere, reload, and look again")
+            name = Path(rel).name
+            tmp = f".{name}.{secrets.token_hex(4)}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dfd)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+            except BaseException:
+                try:
+                    os.unlink(tmp, dir_fd=dfd)
+                except OSError:
+                    pass
+                raise
+        finally:
+            os.close(dfd)
     return version_of(data)
 
 

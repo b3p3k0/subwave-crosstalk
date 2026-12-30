@@ -10,6 +10,7 @@ endpoint at /v1/chat/completions, which answers with a short canned draft in the
 GET / shows what it holds: uploaded parts, presses, voice previews and drafts.
 """
 import argparse
+import hashlib
 import html
 import io
 import json
@@ -35,6 +36,8 @@ class Station:
         self.jingles = {}          # filename -> seconds
         self.labels = {}           # filename -> label
         self.uploads = 0
+        self.received = {}         # filename -> sha256 of the audio bytes the upload carried
+        self.upload_delay = 0.0    # seconds an upload takes, after the station has kept the file
         self.presses = []          # filenames, in order
         self.pending = []
         self.marker = {}
@@ -153,6 +156,10 @@ def make_server(st, port=0, host="127.0.0.1"):
                 st.jingles[fn] = 1.0
                 m = re.search(rb'name="label"\r\n\r\n([^\r]*)', raw)
                 st.labels[fn] = m.group(1).decode(errors="replace") if m else ""
+                f = re.search(rb'filename="[^"]*"\r\nContent-Type: [^\r]*\r\n\r\n(.*)\r\n--[^\r\n]*--\r\n$', raw, re.S)
+                st.received[fn] = hashlib.sha256(f.group(1)).hexdigest() if f else None
+                if st.upload_delay:
+                    time.sleep(st.upload_delay)
                 return self.send(200, {"filename": fn})
             if self.path == "/api/settings/tts/preview":
                 body = json.loads(raw or b"{}")

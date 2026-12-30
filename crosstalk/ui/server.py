@@ -616,8 +616,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         ep = episodes.by_name(self.st.episodes, (q.get("episode") or [""])[0])
         n, kind = (q.get("part") or [""])[0], (q.get("kind") or [""])[0]
-        if not ep or not re.fullmatch(r"[1-9]\d?", n) or kind not in ("script", "audio"):
+        if not ep or not re.fullmatch(r"[1-9]\d?", n) or kind not in ("script", "audio", "upload"):
             return self._error(404, "not found")
+        if kind == "upload":                # the very file `air upload` would send, for Approve
+            parts = air.parts_of(ep)
+            if int(n) > len(parts) or not self._inside(ep, parts[int(n) - 1]):
+                return self._error(404, "no recording for upload for this part")
+            f = parts[int(n) - 1]
+            return self._stream(f, "audio/flac" if f.suffix == ".flac" else "audio/mpeg")
         if kind == "script":
             f = ep / "script" / f"part{n}.txt"
             if not self._inside(ep, f):
@@ -904,13 +910,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _query(self, key):
         return (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get(key) or [""])[0]
 
+    def _secrets(self):
+        """The station and writer secrets this machine holds, so a command's output never carries one to the page."""
+        cfg, found = self.st.cfg, []
+        names = ["SUBWAVE_TOKEN", "SUBWAVE_AIR_TOKEN", "SUBWAVE_ADMIN_PASS",
+                 (cfg.get("writer") or {}).get("api_key_env") or ""]
+        found += [os.environ.get(n) for n in names if n]
+        for key in ("token_file", "air_token_file"):
+            f = (cfg.get("station") or {}).get(key)
+            if f:
+                try:
+                    found.append(config.read_secret_file(config.path_of(cfg, f)))
+                except (SystemExit, OSError, UnicodeDecodeError):
+                    pass
+        try:
+            found.append(config.admin_login(cfg)[1])
+        except (SystemExit, OSError, UnicodeDecodeError):
+            pass
+        return sorted({x for x in found if x and len(x) >= 6}, key=len, reverse=True)
+
+    def _job_text(self, text):
+        for secret in self._secrets():
+            text = text.replace(secret, "[redacted]")
+        return self._scrub(text)
+
     def _job_out(self, rec, output=False):
         out = plain_values(rec, ("name", "action", "label", "episode", "started", "ended", "code", "cancelled", "note"))
-        out["command"] = self._scrub(str(rec.get("command") or ""))
+        out["command"] = self._job_text(str(rec.get("command") or ""))
         out["running"] = not rec.get("ended")
         if output:
             text, cut = self.st.jobs.output(rec["name"])
-            out["output"], out["cut"] = self._scrub(text), cut
+            out["output"], out["cut"] = self._job_text(text), cut
         return out
 
     def _jobs(self):
@@ -935,6 +965,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= editor.MAX_PART:
             raise ValueError(f"which part? 1 to {editor.MAX_PART}")
         return n
+
+    @staticmethod
+    def _real_dirs(ep, *rels):
+        """Each folder an action writes in is a real folder of the episode, or not there yet: never a link."""
+        for rel in rels:
+            p = Path(ep)
+            for part in Path(rel).parts:
+                p = p / part
+                if p.is_symlink() or (p.exists() and not p.is_dir()):
+                    raise ValueError(f"{p.relative_to(ep)}/ is a link or a file: the page doesn't act through it")
 
     @staticmethod
     def _plain_file(f, what):
@@ -964,12 +1004,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise LookupError("no such episode")
         if action == "write":
             n = self._part_no(body)
+            self._real_dirs(ep, "plans", "writing")
             plan = self._plain_file(ep / "plans" / f"part{n}.json", f"plan for part {n} (plans/part{n}.json)")
+            text, _ = editor.read(ep, f"plans/part{n}.json")
+            try:
+                editor.check_plan(text, n)      # the writer names its files after the plan's "part"
+            except ValueError as e:
+                raise ValueError(f"plans/part{n}.json: {e}")
             args = ["write", plan, ep / "writing"]
             seed, temp = body.get("seed"), body.get("temperature")
             if seed is not None:
                 if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 31:
                     raise ValueError("a seed is a whole number from 0")
+                if os.path.lexists(ep / "writing" / f"part{n}-s{seed}.txt"):
+                    raise ValueError(f"part {n} already has a draft with seed {seed}: pick another, or leave it empty")
                 args += ["--seed", seed]
             if temp is not None:
                 if isinstance(temp, bool) or not isinstance(temp, (int, float)) or not 0 <= temp <= 2:
@@ -978,9 +1026,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return action, f"Write part {n}", args, ep.name, True
         if action == "record":
             n = self._part_no(body)
+            self._real_dirs(ep, "script", f"audio/part{n}")
             script = self._plain_file(ep / "script" / f"part{n}.txt", f"script for part {n} (script/part{n}.txt)")
             return action, f"Record part {n}", ["render", script, ep / "audio" / f"part{n}"], ep.name, True
         if action == "sources":
+            self._real_dirs(ep, "script", "plans", "audio", "site", "air")
             args = ["sources", ep, ep / "site"]
             title = body.get("title")
             if title:
@@ -995,6 +1045,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                   "dryrun": ("Dry run", ["air", "run", ep, "--dry-run"]),
                   "cleanup": ("Clean up", ["air", "cleanup", ep])}
         if action in simple:
+            if action != "check":
+                self._real_dirs(ep, "air", "audio")
             label, args = simple[action]
             return action, label, args, ep.name, True
         raise ValueError("no such action")
@@ -1085,11 +1137,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not ep:
             return self._error(404, "no such episode")
         try:
-            gate = air.gate_on(self.st.cfg)
+            fresh = config.load(self.st.cfg["_path"]) if self.st.cfg.get("_path") else self.st.cfg
+            gate = air.gate_on(fresh)       # as the upload command will read it, not as it was at start-up
             rows, shown = self._approval_rows(ep)
             a = air.approval(Path(ep).resolve() / "air")
             problem = air.approval_problem(ep, rows)
-        except (SystemExit, OSError) as e:
+        except (SystemExit, OSError, ValueError) as e:
             return self._send(200, {"gate": None, "error": self._plain(e)})
         return self._send(200, {"gate": gate, "parts": shown, "problem": problem,
                                 "approved": plain_values(a, ("at", "by")) if a else None})

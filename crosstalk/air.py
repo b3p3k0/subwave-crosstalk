@@ -32,9 +32,12 @@ import json
 import mimetypes
 import os
 import re
+import secrets
+import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -124,21 +127,42 @@ def parts_of(ep):
         n += 1
 
 
+def read_part(path):
+    """A recording's bytes, as upload sends them: a plain file (no link, no pipe), at most the upload cap."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise SystemExit(f"{path}: can't read it ({e.strerror or e})")
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise SystemExit(f"{path}: not a plain file")
+        if st.st_size > UPLOAD_CAP:
+            raise SystemExit(f"{path} is over the station's 25 MB upload cap")
+        data = fh.read(UPLOAD_CAP + 1)
+    if len(data) > UPLOAD_CAP:
+        raise SystemExit(f"{path} is over the station's 25 MB upload cap")
+    return data
+
+
 def seconds_of(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                       capture_output=True, text=True)
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{path}: ffprobe took over a minute to read its length")
     try:
         return float(r.stdout.strip())
     except ValueError:
         raise SystemExit(f"{path}: ffprobe can't read its length; is it audio?")
 
 
-def multipart(path, fields):
+def multipart(path, fields, data=None):
     b = "----xt" + uuid.uuid4().hex
     chunks = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
     ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     chunks.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{path.name}"\r\n'
-                  f"Content-Type: {ctype}\r\n\r\n".encode() + path.read_bytes() + b"\r\n")
+                  f"Content-Type: {ctype}\r\n\r\n".encode() + (path.read_bytes() if data is None else data) + b"\r\n")
     chunks.append(f"--{b}--\r\n".encode())
     return b"".join(chunks), f"multipart/form-data; boundary={b}"
 
@@ -200,7 +224,7 @@ def gate_on(cfg):
 def recordings(ep):
     """What `upload` would send, one row per part, each with its checksum."""
     ep = Path(ep).resolve()
-    return [{"part": n, "source": p.relative_to(ep).as_posix(), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+    return [{"part": n, "source": p.relative_to(ep).as_posix(), "sha256": hashlib.sha256(read_part(p)).hexdigest()}
             for n, p in enumerate(parts_of(ep), 1)]
 
 
@@ -245,11 +269,19 @@ def approve(ep, rows, by):
         raise SystemExit("there are no recordings to approve yet: record the parts first")
     if rows != recordings(ep):
         raise SystemExit("the recordings changed while you were looking: look again before approving")
+    if (Path(ep) / "air").is_symlink():
+        raise SystemExit("the episode's air folder is a link: not writing through it")
     d = air_dir(ep)
     if (d / "approved.json").is_symlink():
         raise SystemExit(f"{d / 'approved.json'} is a link: not writing through it")
     at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
-    write_json(d / "approved.json", {"at": at, "by": by, "parts": rows})
+    tmp = d / f".approved.{secrets.token_hex(4)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"at": at, "by": by, "parts": rows}, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, d / "approved.json")
     log(d, "approved", quiet=by != "a terminal", parts=len(rows), by=by)
     return at
 
@@ -347,11 +379,13 @@ def cmd_upload(cfg, a):
             raise SystemExit(f"{p} is over the station's 25 MB upload cap")
     if (d / "pressed.json").exists():
         raise SystemExit(f"this episode has already been played ({d / 'pressed.json'}): make a new episode folder")
+    approved = None            # part -> (source, sha256) a person approved, when Human in the loop is on
     if gate_on(cfg):
         problem = approval_problem(a.episode)
         if problem:
             raise SystemExit(f"not uploading: Human in the loop is on, and {problem}. A person approves them first: "
                              "Approve on the web page's Air tab, or `air approve EPISODE_DIR` in a terminal")
+        approved = {r.get("part"): (r.get("source"), r.get("sha256")) for r in approval(d)["parts"]}
     lock = EpisodeLock(d, "upload")
     station = Subwave(cfg)
     problems = check(cfg, station)
@@ -362,20 +396,35 @@ def cmd_upload(cfg, a):
         _remove(cfg, d, station)
     done = []
     label = cfg["show"].get("name", "Crosstalk")
+    ep_root = Path(a.episode).resolve()
+    # Ctrl-C (the web page's Cancel) is held until the part in flight is recorded, so the undo below always
+    # knows every part the station accepted.
+    interrupted = []
+    held = threading.current_thread() is threading.main_thread()
+    old_handler = signal.signal(signal.SIGINT, lambda *_: interrupted.append(1)) if held else None
     try:
         for n, p in enumerate(parts, 1):
-            body, ctype = multipart(p, {"label": f"{label} {air_date} part {n} (not for rotation)"})
+            if interrupted:
+                raise KeyboardInterrupt
+            data = read_part(p)            # read once: these bytes are checked, sent and recorded
+            sha = hashlib.sha256(data).hexdigest()
+            if approved is not None and approved.get(n) != (p.relative_to(ep_root).as_posix(), sha):
+                raise SystemExit(f"part {n} changed since it was approved: not uploading it")
+            seconds = round(seconds_of(p), 1)
+            body, ctype = multipart(p, {"label": f"{label} {air_date} part {n} (not for rotation)"}, data)
             res = station.post_bytes("/jingles/upload", body, ctype)
             fn = (res or {}).get("filename")
             if not fn:
                 raise SystemExit(f"upload of part {n}: the station returned no file name")
-            done.append({"part": n, "filename": fn, "seconds": round(seconds_of(p), 1),
-                         "sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "source": p.name})
+            done.append({"part": n, "filename": fn, "seconds": seconds, "sha256": sha, "source": p.name})
             log(d, "upload", part=n, filename=fn)
+        if interrupted:
+            raise KeyboardInterrupt
         listed = {j.get("filename") for j in (station.request("GET", "/jingles") or {}).get("jingles", [])}
         missing = [r["filename"] for r in done if r["filename"] not in listed]
         if missing:
             raise SystemExit(f"uploaded but not listed by the station: {missing}")
+        write_json(d / "jingles.json", {"air_date": air_date, "parts": done})
     except BaseException:
         for r in done:  # never leave half an episode on the station
             try:
@@ -384,7 +433,9 @@ def cmd_upload(cfg, a):
             except Exception as e:
                 log(d, "upload undo FAILED: remove it by hand", filename=r["filename"], error=redact(e))
         raise
-    write_json(d / "jingles.json", {"air_date": air_date, "parts": done})
+    finally:
+        if held:
+            signal.signal(signal.SIGINT, old_handler)
     print(f"uploaded {len(done)} parts for {air_date}; recorded in {d / 'jingles.json'}")
     return 0
 

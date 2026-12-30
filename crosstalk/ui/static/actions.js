@@ -67,8 +67,9 @@ function actButton(label, run, cls) {
   const b = el("button", `btn sm ${cls || ""}`.trim(), label);
   b.type = "button";
   b.addEventListener("click", run);
+  b.disabled = !!jobNow;        // painted now; paintButtons keeps it right once it is on the page
+  b.title = jobNow ? `${jobNow.label} is running: one action at a time` : "";
   ACT_BUTTONS.add(b);
-  paintButtons();
   return b;
 }
 
@@ -215,9 +216,10 @@ async function openEditor(file, opts = {}) {
   }
   const d = $("editDialog");
   const ta = $("editText");
-  editing = { file, version: f.version, start: opts.text != null ? null : f.text, max: f.maxBytes, discard: false };
+  editing = { ep: view.ep, file, version: f.version, start: opts.text != null ? null : f.text, max: f.maxBytes,
+              discard: false, saving: false };
   ta.value = opts.text != null ? opts.text : f.text;
-  text("editTitle", `${opts.title || "Edit"} · ${file}`);
+  text("editTitle", `${opts.title || "Edit"} · ${shortDate(view.ep)} · ${file}`);
   const notes = [];
   if (!f.exists) notes.push("A new file: Save makes it.");
   if (opts.note) notes.push(opts.note);
@@ -241,14 +243,19 @@ function dirty() {
 }
 
 async function saveEditor() {
+  if (!editing || editing.saving) return;
   const err = $("editError");
   const save = act("editSave");
+  const ta = $("editText");
+  const sent = ta.value;
+  editing.saving = true;
   save.disabled = true;
+  ta.readOnly = true;            // what is saved is what is on screen
   try {
     const r = await api("/api/ui/file", { method: "POST", body: JSON.stringify({
-      episode: view.ep, file: editing.file, text: $("editText").value, version: editing.version }) });
+      episode: editing.ep, file: editing.file, text: sent, version: editing.version }) });
     editing.version = r.version;
-    editing.start = $("editText").value;
+    editing.start = sent;
     $("editDialog").close();
     toast(r.message);
     if (jobDone) jobDone(null);
@@ -256,7 +263,9 @@ async function saveEditor() {
     err.hidden = false;
     err.textContent = e.message;
   } finally {
+    editing.saving = false;
     save.disabled = false;
+    ta.readOnly = false;
   }
 }
 
@@ -289,30 +298,33 @@ function nextPart(parts) {
 }
 
 async function askWrite(n) {
+  const ep = view.ep;
   const seed = formInput("number", "", { min: "0", step: "1", placeholder: "random" });
   const temp = formInput("number", "", { min: "0", max: "2", step: "0.05", placeholder: "the config's" });
   const yes = await askFirst(`Write a draft of part ${n}`, [
-    `Runs crosstalk write with plans/part${n}.json. The draft lands in writing/ beside the others; nothing is replaced.`,
-    formField("Seed", seed, "Leave empty for a new one. The same seed and plan give the same draft."),
+    `Runs crosstalk write with plans/part${n}.json. The draft lands in writing/ beside the others; a seed that part already has is refused, so nothing is replaced.`,
+    formField("Seed", seed, "Leave empty for a new one. The same seed, plan and settings give the same draft."),
     formField("Temperature", temp, "Leave empty for the config's."),
   ], "Write");
   if (!yes) return;
-  const body = { action: "write", episode: view.ep, part: n };
+  const body = { action: "write", episode: ep, part: n };
   if (seed.value !== "") body.seed = Number(seed.value);
   if (temp.value !== "") body.temperature = Number(temp.value);
   runAction(body);
 }
 
 async function askRecord(n, again) {
+  const ep = view.ep;
   const yes = await askFirst(`${again ? "Record again" : "Record"}: part ${n}`, [
     `Runs crosstalk render on script/part${n}.txt with the hosts' voices, then masters it into audio/part${n}/. `
     + "Takes already recorded for unchanged sentences are kept, so a re-record after a small edit is quick.",
     "Nothing is sent to air: upload is its own step.",
   ], "Record");
-  if (yes) runAction({ action: "record", episode: view.ep, part: n });
+  if (yes) runAction({ action: "record", episode: ep, part: n });
 }
 
 async function askSources() {
+  const ep = view.ep;
   const title = formInput("text", "", { maxlength: "200", placeholder: `${showName}, ${longDate(view.ep)}` });
   const [noAudioBox, noAudio] = switchBox("Without the joined recording (episode.mp3)");
   const yes = await askFirst("Make the sources page", [
@@ -321,32 +333,40 @@ async function askSources() {
     formField("Title", title, "Leave empty for the show's name and the date."), noAudioBox,
   ], "Make it");
   if (!yes) return;
-  const body = { action: "sources", episode: view.ep };
+  const body = { action: "sources", episode: ep };
   if (title.value.trim()) body.title = title.value.trim();
   if (noAudio.checked) body.noAudio = true;
   runAction(body);
 }
 
 async function askUpload(parts) {
-  const yes = await askFirst("Upload to the station?", [
+  const ep = view.ep;
+  const yes = await askFirst(`Upload ${shortDate(ep)} to the station?`, [
     `Sends ${parts ? `${parts} part${parts === 1 ? "" : "s"}` : "the recorded parts"} to the station as jingles, `
     + "replacing any this episode uploaded before. Listeners hear nothing yet: a part plays only when the run "
     + "presses it at its time.",
     "The upload refuses if jingle rotation could play the parts on their own, or if a run holds the episode.",
   ], "Upload", "accent");
-  if (yes) runAction({ action: "upload", episode: view.ep });
+  if (yes) runAction({ action: "upload", episode: ep });
 }
 
 async function askCleanup() {
-  const yes = await askFirst("Clean up the station?", [
+  const ep = view.ep;
+  const yes = await askFirst(`Clean up ${shortDate(ep)} on the station?`, [
     "Deletes this episode's parts from the station. A part already queued still plays.",
   ], "Clean up", "danger");
-  if (yes) runAction({ action: "cleanup", episode: view.ep });
+  if (yes) runAction({ action: "cleanup", episode: ep });
 }
 
 async function askNewEpisode(existing) {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
+  let today;
+  try {
+    today = new Intl.DateTimeFormat("en-CA", { timeZone: stationZone }).format(new Date());   // YYYY-MM-DD
+  } catch (e) {
+    today = new Intl.DateTimeFormat("en-CA").format(new Date());
+  }
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
   let guess = d.toISOString().slice(0, 10);
   while (existing.includes(guess)) {
     const g = new Date(`${guess}T12:00:00Z`);
@@ -379,10 +399,10 @@ async function approvalCard(box) {
   card.appendChild(body);
   box.appendChild(card);
   let a;
+  const ep = view.ep;
   try {
-    const ep = view.ep;
-    if (!approvalCache || approvalCache.ep !== ep) {
-      approvalCache = { ep, data: api(`/api/ui/approval?episode=${encodeURIComponent(ep)}`) };
+    if (!approvalCache || approvalCache.ep !== ep || Date.now() - approvalCache.at > 30000) {
+      approvalCache = { ep, at: Date.now(), data: api(`/api/ui/approval?episode=${encodeURIComponent(ep)}`) };
     }
     a = await approvalCache.data;
   } catch (e) {
@@ -415,7 +435,7 @@ async function approvalCard(box) {
       const td = el("td", "right");
       const l = el("button", "btn sm", "Listen");
       l.type = "button";
-      l.addEventListener("click", () => openListen(p.part, p.source.split("/").pop()));
+      l.addEventListener("click", () => openListen(p.part, p.source, "upload"));
       td.appendChild(l);
       tr.appendChild(td);
       tb.appendChild(tr);
@@ -433,7 +453,7 @@ async function approvalCard(box) {
       ], "Approve", "accent");
       if (!yes) return;
       try {
-        const r = await api("/api/ui/approve", { method: "POST", body: JSON.stringify({ episode: view.ep, parts: a.parts }) });
+        const r = await api("/api/ui/approve", { method: "POST", body: JSON.stringify({ episode: ep, parts: a.parts }) });
         toast(r.message);
         forgetApproval();
         if (jobDone) jobDone(null);

@@ -11,7 +11,9 @@ import datetime as dt
 import json
 import os
 import re
+import secrets
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -20,6 +22,7 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent.parent     # the folder that holds the crosstalk package
 KILL_AFTER = 20            # seconds from Ctrl-C to a kill, when the command hasn't stopped
+NO_KILL = ("upload", "cleanup")   # these talk to the station and tidy up after a Ctrl-C: never cut short
 TAIL = 64 * 1024           # bytes of output the page gets per read
 MAX_HISTORY = 50
 NAME = re.compile(r"\d{8}-\d{6}-\d{3}-[a-z]+")
@@ -39,13 +42,12 @@ def _start_ticks(pid):
 
 
 def _alive(rec):
-    pid = rec.get("pid")
-    if not isinstance(pid, int) or pid <= 0:
+    """The recorded process is still the one we started: same pid and same start time. Without a recorded start
+    time we can't tell a reused pid from ours, so it counts as gone."""
+    pid, want = rec.get("pid"), rec.get("ticks")
+    if not isinstance(pid, int) or pid <= 0 or want is None:
         return False
-    ticks = _start_ticks(pid)
-    if ticks is None:
-        return False
-    return rec.get("ticks") in (None, ticks)
+    return _start_ticks(pid) == want
 
 
 class Jobs:
@@ -60,14 +62,23 @@ class Jobs:
 
     # -- files
 
-    def _write(self, rec):
+    def _folder(self):
+        """ui-jobs/, made if missing, never a link."""
+        if self.dir.is_symlink() or (self.dir.exists() and not self.dir.is_dir()):
+            raise OSError(f"{self.dir.name}/ is a link or a file: not writing through it")
         self.dir.mkdir(exist_ok=True)
-        tmp = self.dir / f".{rec['name']}.json.tmp"
-        tmp.write_text(json.dumps(rec) + "\n")
-        os.replace(tmp, self.dir / f"{rec['name']}.json")
+        return self.dir
+
+    def _write(self, rec):
+        d = self._folder()
+        tmp = d / f".{rec['name']}.{secrets.token_hex(4)}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(rec) + "\n")
+        os.replace(tmp, d / f"{rec['name']}.json")
 
     def _read(self, name):
-        if not NAME.fullmatch(name or ""):
+        if not NAME.fullmatch(name or "") or self.dir.is_symlink():
             return None
         p = self.dir / f"{name}.json"
         if p.is_symlink() or not p.is_file():
@@ -105,31 +116,44 @@ class Jobs:
             now = dt.datetime.now()
             name = f"{now:%Y%m%d-%H%M%S}-{now.microsecond // 1000:03d}-{action}"
             argv = self._argv(args, config)
-            self.dir.mkdir(exist_ok=True)
             env = dict(os.environ, PYTHONUNBUFFERED="1",
                        PYTHONPATH=os.pathsep.join(x for x in (str(KIT), os.environ.get("PYTHONPATH")) if x))
-            log = open(self.dir / f"{name}.log", "wb")
-            try:
-                proc = subprocess.Popen(argv, cwd=self.root, stdin=subprocess.DEVNULL, stdout=log,
-                                        stderr=subprocess.STDOUT, env=env, start_new_session=True)
-            finally:
-                log.close()
             rec = {"name": name, "action": action, "label": label, "episode": episode,
                    "command": self.shown(argv), "started": time.time(), "ended": None, "code": None,
-                   "pid": proc.pid, "ticks": _start_ticks(proc.pid), "cancelled": False}
-            self._write(rec)
+                   "pid": None, "ticks": None, "cancelled": False}
+            self._write(rec)                 # recorded before it starts: nothing runs that the page can't see
+            try:
+                fd = os.open(self.dir / f"{name}.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+                with os.fdopen(fd, "wb") as log:
+                    proc = subprocess.Popen(argv, cwd=self.root, stdin=subprocess.DEVNULL, stdout=log,
+                                            stderr=subprocess.STDOUT, env=env, start_new_session=True)
+            except OSError as e:
+                rec.update(ended=time.time(), note=f"couldn't start: {e.strerror or e}")
+                self._write(rec)
+                raise
+            rec.update(pid=proc.pid, ticks=_start_ticks(proc.pid))
             self.current, self.proc = rec, proc
+            try:
+                self._write(rec)
+            except OSError:
+                pass                         # it runs and is watched either way; the record catches up at the end
         threading.Thread(target=self._wait, args=(rec, proc), daemon=True).start()
         return dict(rec)
 
     def _argv(self, args, config):
-        argv = [sys.executable, "-m", "crosstalk", *[str(a) for a in args]]
+        # -P: the config's folder is never searched for modules, so a stray crosstalk/ there can't stand in
+        argv = [sys.executable, "-P", "-m", "crosstalk", *[str(a) for a in args]]
         return argv + ["--config", str(self.cfg["_path"])] if config else argv
 
     def _finish(self, rec, code):
         with self.lock:
             rec.update(ended=time.time(), code=code)
-            self._write(rec)
+            if rec is self.current:
+                self.proc = None
+            try:
+                self._write(rec)
+            except OSError:
+                pass
 
     def _wait(self, rec, proc):
         self._finish(rec, proc.wait())
@@ -145,28 +169,39 @@ class Jobs:
         a kill KILL_AFTER seconds later if it hasn't ended."""
         with self.lock:
             rec = self.current
-            if not rec or rec["name"] != name or rec.get("ended"):
+            if not rec or rec["name"] != name or rec.get("ended") or rec.get("cancelled"):
                 return False
-            if not _alive(rec):
+            ours = self.proc is not None and self.proc.pid == rec.get("pid") and self.proc.poll() is None
+            if not (ours or _alive(rec)):
+                return False
+            pgid = rec["pid"]
+            try:
+                os.killpg(pgid, signal.SIGINT)
+            except OSError:
                 return False
             rec["cancelled"] = True
-            self._write(rec)
-            pgid = rec["pid"]
-        try:
-            os.killpg(pgid, signal.SIGINT)
-        except OSError:
-            return False
+            try:
+                self._write(rec)
+            except OSError:
+                pass
+        if rec.get("action") in NO_KILL:
+            return True
+
+        def still_ours():
+            return not rec.get("ended") and (ours and self.proc is not None and self.proc.poll() is None
+                                             or not ours and _alive(rec))
 
         def later():
             deadline = time.time() + KILL_AFTER
             while time.time() < deadline:
-                if rec.get("ended") or not _alive(rec):
+                if not still_ours():
                     return
                 time.sleep(0.5)
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-            except OSError:
-                pass
+            if still_ours():
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except OSError:
+                    pass
         threading.Thread(target=later, daemon=True).start()
         return True
 
@@ -180,15 +215,23 @@ class Jobs:
             a = str(a)
             if a == sys.executable:
                 a = "python3"
+            if a == "-P":
+                continue                 # how it is started, not what it does
             out.append(a[len(root):] if a.startswith(root) else a)
         return " ".join(out)
 
     def output(self, name, tail=TAIL):
         """The end of an action's log: (text, cut), where cut says the start was left off."""
         p = self.dir / f"{name}.log"
-        if not NAME.fullmatch(name or "") or p.is_symlink() or not p.is_file():
+        if not NAME.fullmatch(name or "") or self.dir.is_symlink():
             return "", False
-        with open(p, "rb") as f:
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            return "", False
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return "", False
             size = f.seek(0, os.SEEK_END)
             f.seek(max(0, size - tail))
             data = f.read(tail)

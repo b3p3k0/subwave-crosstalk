@@ -102,18 +102,30 @@ episodes = "episodes"
         self.station_srv.shutdown()
 
 
+SECRET_ENV = ("SUBWAVE_TOKEN", "SUBWAVE_AIR_TOKEN", "SUBWAVE_ADMIN_USER", "SUBWAVE_ADMIN_PASS", "CROSSTALK_CONFIG")
+
+
 @pytest.fixture
-def desk(tmp_path):
+def desk(tmp_path, monkeypatch):
+    for k in SECRET_ENV:
+        monkeypatch.delenv(k, raising=False)
     d = Desk(tmp_path)
     yield d
     d.close()
 
 
 @pytest.fixture
-def gated(tmp_path):
+def gated(tmp_path, monkeypatch):
+    for k in SECRET_ENV:
+        monkeypatch.delenv(k, raising=False)
     d = Desk(tmp_path, gate=True)
     yield d
     d.close()
+
+
+def sha(path):
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def tone(path, secs=1):
@@ -224,17 +236,63 @@ def test_actions_need_the_page_token(desk):
     assert desk.req("POST", "/api/ui/action", {"action": "check"}, None, None)[0] in (401, 403)
 
 
-@pytest.mark.parametrize("body", [
-    {"action": "rm"}, {"action": "write", "episode": DAY, "part": True}, {"action": "write", "episode": DAY, "part": 99},
-    {"action": "record", "episode": "../x", "part": 1}, {"action": "new", "date": "../../tmp"},
-    {"action": "sources", "episode": DAY, "title": "two\nlines"},
-    {"action": "write", "episode": DAY, "part": 1, "seed": -1},
+GOOD_PLAN = {"part": "part1", "minutes": 1, "panel": ["GUEST"], "brief": "Open.", "facts": "T-1 A fact. (Test)"}
+
+
+@pytest.mark.parametrize("body,code,says", [
+    ({"action": "rm", "episode": DAY}, 400, "no such action"),
+    ({"action": "write", "episode": DAY, "part": True}, 400, "which part"),
+    ({"action": "write", "episode": DAY, "part": 99}, 400, "which part"),
+    ({"action": "record", "episode": "../x", "part": 1}, 404, "no such episode"),
+    ({"action": "new", "date": "../../tmp"}, 400, "YYYY-MM-DD"),
+    ({"action": "sources", "episode": DAY, "title": "two\nlines"}, 400, "one line"),
+    ({"action": "write", "episode": DAY, "part": 1, "seed": -1}, 400, "whole number"),
 ])
-def test_bad_actions_are_refused(desk, body):
-    (desk.root / DAY / "plans").mkdir(parents=True)
-    (desk.root / DAY / "plans" / "part1.json").write_text("{}")
-    assert desk.post("/api/ui/action", body)[0] in (400, 404)
+def test_bad_actions_are_refused(desk, body, code, says):
+    ep = desk.root / DAY
+    (ep / "plans").mkdir(parents=True)
+    (ep / "plans" / "part1.json").write_text(json.dumps(GOOD_PLAN))
+    (ep / "script").mkdir()
+    (ep / "script" / "part1.txt").write_text("ANCHOR: Hi.\n")
+    got, out = desk.post("/api/ui/action", body)
+    assert got == code and says in out["error"]
     assert desk.st.jobs.running() is None
+
+
+def test_write_refuses_a_plan_whose_part_name_could_steer_its_files(desk):
+    ep = desk.root / DAY
+    (ep / "plans").mkdir(parents=True)
+    (ep / "plans" / "part1.json").write_text(json.dumps(dict(GOOD_PLAN, part="../../escape")))
+    code, out = desk.post("/api/ui/action", {"action": "write", "episode": DAY, "part": 1})
+    assert code == 400 and '"part" must be "part1"' in out["error"]
+
+
+def test_write_never_reuses_a_seed(desk):
+    ep = desk.root / DAY
+    (ep / "plans").mkdir(parents=True)
+    (ep / "plans" / "part1.json").write_text(json.dumps(GOOD_PLAN))
+    (ep / "writing").mkdir()
+    (ep / "writing" / "part1-s7.txt").write_text("keep me\n")
+    code, out = desk.post("/api/ui/action", {"action": "write", "episode": DAY, "part": 1, "seed": 7})
+    assert code == 400 and "already has a draft with seed 7" in out["error"]
+    assert (ep / "writing" / "part1-s7.txt").read_text() == "keep me\n"
+
+
+@pytest.mark.parametrize("action,linked", [("write", "writing"), ("record", "audio/part1"), ("sources", "site"),
+                                           ("upload", "air"), ("cleanup", "air")])
+def test_actions_never_write_through_a_linked_folder(desk, tmp_path, action, linked):
+    ep = recorded(desk.root, parts=1)
+    (ep / "plans" / "part1.json").write_text(json.dumps(GOOD_PLAN))
+    (ep / "script" / "part1.txt").write_text("ANCHOR: Hi. [T-1]\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target = ep / linked
+    if target.exists():
+        shutil.rmtree(target)
+    target.symlink_to(outside)
+    code, out = desk.post("/api/ui/action", {"action": action, "episode": DAY, "part": 1})
+    assert code == 400 and "link" in out["error"]
+    assert list(outside.iterdir()) == []
 
 
 def test_history_survives_a_restart_and_an_orphan_is_picked_up(desk, tmp_path):
@@ -292,8 +350,19 @@ def test_a_new_plan_starts_from_the_template_and_must_be_a_plan(desk):
     assert desk.post("/api/ui/file", {"episode": DAY, "file": "plans/part2.json", "text": json.dumps(plan),
                                       "version": None})[0] == 200
     plan["part"] = "part1"
+    code, out = desk.post("/api/ui/file", {"episode": DAY, "file": "plans/part3.json", "text": json.dumps(plan),
+                                           "version": None})
+    assert code == 400 and '"part" must be "part3"' in out["error"]
     code, out = desk.post("/api/ui/file", {"episode": DAY, "file": "plans/part1.json", "text": "{nope", "version": None})
     assert code == 400 and "JSON" in out["error"]
+
+
+@pytest.mark.parametrize("bad", ['{"part": "part1", "minutes": NaN, "brief": "x"}',
+                                 '{"part": "part1", "minutes": 4, "brief": "x", "facts": ["T-1 ok", 7]}',
+                                 '{"part": "part1", "minutes": 4, "brief": "x", "facts": {"T-1": "x"}}'])
+def test_plans_are_strict(desk, bad):
+    (desk.root / DAY).mkdir()
+    assert desk.post("/api/ui/file", {"episode": DAY, "file": "plans/part1.json", "text": bad, "version": None})[0] == 400
 
 
 @pytest.mark.parametrize("name", ["NOTES.md", "../x.md", "plans/part0.json", "plans/part41.json", "air/jingles.json",
@@ -356,6 +425,9 @@ def test_gate_on_upload_waits_for_approval_of_exactly_these_recordings(gated):
     assert gated.post("/api/ui/approve", {"episode": DAY, "parts": a["parts"]})[0] == 200
     assert gated.run({"action": "upload", "episode": DAY})["code"] == 0
     assert len(gated.station.jingles) == 2 and gated.station.presses == []
+    approved = json.loads((ep / "air" / "approved.json").read_text())["parts"]
+    assert sorted(gated.station.received.values()) == sorted(r["sha256"] for r in approved)
+    assert sha(ep / "audio" / "part2" / "upload.flac") in gated.station.received.values()
 
 
 def test_approving_what_you_did_not_see_is_refused(gated):
@@ -380,3 +452,135 @@ def test_dry_run_says_the_gate_is_waiting(gated):
     recorded(gated.root)
     job = gated.run({"action": "dryrun", "episode": DAY})
     assert "Human in the loop is on" in job["output"]
+
+
+# ---------------------------------------------------------------- from the U5 review
+
+def test_a_recording_changed_after_the_approval_check_is_not_uploaded(gated, monkeypatch):
+    ep = recorded(gated.root)
+    a = gated.get(f"/api/ui/approval?episode={DAY}")[1]
+    assert gated.post("/api/ui/approve", {"episode": DAY, "parts": a["parts"]})[0] == 200
+    real = air.approval_problem
+
+    def then_change(*args, **kw):                 # the producer re-records just after the check
+        out = real(*args, **kw)
+        tone(ep / "audio" / "part2" / "upload.flac", secs=3)
+        return out
+    monkeypatch.setattr(air, "approval_problem", then_change)
+    monkeypatch.setenv("SUBWAVE_TOKEN", TOKEN)
+    with pytest.raises(SystemExit, match="part 2 changed since it was approved"):
+        air.cmd_upload(gated.cfg, SimpleNamespace(episode=str(ep), date=None, dry_run=False, today=False))
+    assert gated.station.jingles == {}           # part 1 went up, then was taken back
+
+
+def test_listen_on_approve_plays_the_file_upload_sends(gated):
+    ep = recorded(gated.root, parts=1)
+    (ep / "audio" / "part1" / "final.mp3").write_bytes(b"an older preview")
+    code, body = gated.req("GET", f"/api/ui/part?episode={DAY}&part=1&kind=upload", cookie=gated.cookie)
+    assert code == 200 and body == (ep / "audio" / "part1" / "upload.flac").read_bytes()
+    (ep / "air" / "part1.flac").write_bytes((ep / "audio" / "part1" / "upload.flac").read_bytes() + b"")
+    tone(ep / "air" / "part1.flac", secs=2)      # upload prefers air/partN.flac: so does Listen
+    code, body = gated.req("GET", f"/api/ui/part?episode={DAY}&part=1&kind=upload", cookie=gated.cookie)
+    assert body == (ep / "air" / "part1.flac").read_bytes()
+
+
+def test_cancel_during_an_upload_takes_back_what_the_station_kept(desk):
+    recorded(desk.root)
+    desk.station.upload_delay = 1.5
+    code, out = desk.post("/api/ui/action", {"action": "upload", "episode": DAY})
+    assert code == 200
+    time.sleep(0.6)                               # part 1 is on the station, its answer not back yet
+    assert desk.post("/api/ui/cancel", {"name": out["job"]["name"]})[0] == 200
+    assert desk.post("/api/ui/cancel", {"name": out["job"]["name"]})[0] == 409     # once is enough
+    deadline = time.time() + 20
+    while desk.st.jobs.running() and time.time() < deadline:
+        time.sleep(0.2)
+    job = desk.get(f"/api/ui/job?name={out['job']['name']}")[1]
+    assert job["cancelled"] and job["code"] != 0
+    assert desk.station.uploads >= 1 and desk.station.jingles == {}
+    assert "upload undone" in job["output"]
+    assert not (desk.root / DAY / "air" / "jingles.json").exists()
+
+
+def test_concurrent_saves_from_the_page_never_both_win(desk, monkeypatch):
+    (desk.root / DAY).mkdir()
+    real = editor._read_at
+
+    def slow(*a):
+        out = real(*a)
+        time.sleep(0.5)
+        return out
+    monkeypatch.setattr(editor, "_read_at", slow)
+    codes = []
+    threads = [threading.Thread(target=lambda t=t: codes.append(desk.post(
+        "/api/ui/file", {"episode": DAY, "file": "PLAN.md", "text": t, "version": None})[0])) for t in ("one", "two")]
+    [x.start() for x in threads]
+    [x.join() for x in threads]
+    assert sorted(codes) == [200, 409]
+
+
+def test_a_folder_swapped_for_a_link_during_a_save_is_not_written_through(desk, tmp_path, monkeypatch):
+    ep = desk.root / DAY
+    (ep / "script").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    real = editor._read_at
+
+    def swap(*a):
+        out = real(*a)
+        (ep / "script").rename(ep / "script.real")
+        (ep / "script").symlink_to(outside)
+        return out
+    monkeypatch.setattr(editor, "_read_at", swap)
+    assert desk.post("/api/ui/file", {"episode": DAY, "file": "script/part1.txt", "text": "HI: x", "version": None})[0] == 200
+    assert list(outside.iterdir()) == []
+    assert (ep / "script.real" / "part1.txt").read_text() == "HI: x"
+
+
+def test_nothing_starts_when_its_record_cannot_be_written(desk, monkeypatch):
+    (desk.root / DAY).mkdir()
+
+    def fail(rec):
+        raise OSError("disk full")
+    monkeypatch.setattr(desk.st.jobs, "_write", fail)
+    code, out = desk.post("/api/ui/action", {"action": "check", "episode": DAY})
+    assert code == 409 and "disk full" in out["error"]
+    assert desk.st.jobs.running() is None and desk.st.jobs.proc is None
+
+
+def test_a_linked_jobs_folder_is_refused(desk, tmp_path):
+    (desk.root / DAY).mkdir()
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (desk.cfg["_root"] / "ui-jobs").symlink_to(outside)
+    assert desk.post("/api/ui/action", {"action": "check", "episode": DAY})[0] == 409
+    assert list(outside.iterdir()) == []
+
+
+def test_a_pid_without_its_start_time_is_never_ours():
+    assert not ui_jobs._alive({"pid": os.getpid(), "ticks": None})
+    assert ui_jobs._alive({"pid": os.getpid(), "ticks": ui_jobs._start_ticks(os.getpid())})
+    assert not ui_jobs._alive({"pid": os.getpid(), "ticks": -1})
+
+
+def test_station_secrets_never_reach_the_page(desk):
+    (desk.root / DAY).mkdir()
+    desk.st.jobs._argv = lambda args, config: [sys.executable, "-c", f"print('echoed: {TOKEN}')"]
+    job = desk.run({"action": "check", "episode": DAY})
+    assert TOKEN not in job["output"] and "echoed: [redacted]" in job["output"]
+
+
+def test_a_pipe_in_place_of_a_recording_does_not_hang_the_air_tab(gated):
+    ep = recorded(gated.root, parts=1)
+    (ep / "audio" / "part1" / "upload.flac").unlink()
+    os.mkfifo(ep / "audio" / "part1" / "upload.flac")
+    t0 = time.time()
+    code, a = gated.get(f"/api/ui/approval?episode={DAY}")
+    assert time.time() - t0 < 10 and "not a plain file" in a["error"]
+
+
+def test_the_gate_is_read_as_upload_will_read_it(gated):
+    recorded(gated.root, parts=1)
+    path = gated.cfg["_path"]
+    path.write_text(path.read_text().replace("human_in_the_loop = true", "human_in_the_loop = false"))
+    assert gated.get(f"/api/ui/approval?episode={DAY}")[1]["gate"] is False

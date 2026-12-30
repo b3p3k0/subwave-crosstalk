@@ -253,6 +253,19 @@ Planned 2026-12-30.
 - Not in U5: actions on Today (they come once the Air tab's are settled), a run button, the fact check (the
   second opinion is the producer's job; the page shows it).
 
+**U5 review, round 1** (codex, 2026-12-30: 8 Blockers, 12 Required, all kept and fixed with tests). What changed:
+upload reads each recording once and checks those bytes against the approval before sending them; Listen on Approve
+plays the very file upload sends; Cancel on an upload is held until the part in flight is recorded, then every part is
+taken back, and upload and clean up are never force-killed; the child runs with `python3 -P`; actions refuse linked
+folders; the editor saves through folder handles that never follow a link, one page save per file at a time; Write
+refuses a reused seed and a plan whose `part` doesn't match its file; job output has this machine's station and
+writer secrets replaced by `[redacted]`.
+
+**U5 known limits**: a producer writing a file in the milliseconds between a page save's check and its rename can be
+replaced (the producer takes no lock); the folder checks before an action are a check, not a lock (the CLI trusts the
+folder, as U2 says); `ui-jobs/*.log` keeps the raw output, in a folder only its owner should read; Human in the loop
+is a step in the workflow, not a lock.
+
 ## Later slices (not planned yet)
 
 Episodes list · listen and flag (each sentence's audio, what the transcriber heard, a retake mark) ·
