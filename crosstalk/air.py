@@ -159,8 +159,12 @@ def read_plain(f, limit=MAX_AIR_FILE):
             raise SystemExit(f"{f}: not a plain file")
         raw = fh.read(limit + 1)
     if len(raw) > limit:
-        raise SystemExit(f"{f}: bigger than {limit // (1024 * 1024)} MB")
-    return raw.decode("utf-8", errors="replace")
+        raise SystemExit(f"{f}: bigger than {limit} bytes")
+    try:
+        text = raw.decode("utf-8")          # strict, as read_text was: a damaged file name must not pass as another
+    except UnicodeDecodeError:
+        raise SystemExit(f"{f}: not UTF-8 text")
+    return text.replace("\r\n", "\n").replace("\r", "\n")     # newlines as text mode reads them
 
 
 def manifest(d):

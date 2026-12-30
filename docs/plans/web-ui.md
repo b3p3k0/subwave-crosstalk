@@ -181,7 +181,9 @@ Built 2026-12-30. Read only: nothing on the page writes, and the reads never fol
   - Sources page: the last `crosstalk sources` marker (stage, time, the output folder's name only), the facts
     each script says, and `site/` files if the folder has them.
 - **Safety**: file names come from fixed patterns; each file is opened without following links, must be a
-  plain file inside the episode folder, and is cut off at 256 KB (at most 40 files a tab). Markdown is drawn
+  plain file inside the episode folder, and is cut off at 256 KB; at most 40 files of each kind (plans,
+  scripts, drafts, review files, audio parts), and 4 MB across all of a tab's files, after which the tab says
+  it is incomplete. The Air tab reads the air folder's few files, each without links or pipes and capped at 4 MB. Markdown is drawn
   by a small reader that makes headings, tables, lists and inline marks, never HTML or links. The sources
   marker's output path is never followed.
 - The page's JavaScript is checked in a browser (headless Chromium screenshots), not by automated tests.

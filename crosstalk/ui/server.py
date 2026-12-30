@@ -12,6 +12,7 @@ import hmac
 import http.server
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -303,7 +304,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if isinstance(body, bytes):
             data = body
         elif ctype == "application/json":
-            data, ctype = json.dumps(body).encode(), "application/json; charset=utf-8"
+            data, ctype = json.dumps(finite(body)).encode(), "application/json; charset=utf-8"
         else:
             data = body.encode()
         self._headers(code, ctype, len(data), extra, cache)
@@ -800,6 +801,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if STATIC not in p.parents or not p.is_file() or p.suffix not in TYPES:
             return self._error(404, "not found")
         return self._send(200, p.read_bytes(), TYPES[p.suffix], cache=cache)
+
+
+def finite(v):
+    """Infinity and NaN aren't JSON: a browser drops the whole answer. A file can hold 1e400, so they become null."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: finite(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [finite(x) for x in v]
+    return v
 
 
 class Server(http.server.ThreadingHTTPServer):

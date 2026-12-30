@@ -339,3 +339,70 @@ def test_a_tab_reads_at_most_its_byte_budget(page, monkeypatch):
     cookie, _ = page.sign_in()
     d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=review", cookie=cookie)[1]
     assert sum(len(f["text"]) for f in d["files"]) <= 5000 and any(f["truncated"] for f in d["files"])
+
+
+# ---------------------------------------------------------------- from the U3 confirm pass (codex, 2026-12-30)
+
+def test_an_upload_record_that_is_not_utf8_is_refused_not_mangled(tmp_path):
+    from crosstalk import air
+    ep = episode(tmp_path, day(0))
+    raw = (ep / "air" / "jingles.json").read_bytes().replace(b"p1.wav", b"p\xff1.wav")
+    (ep / "air" / "jingles.json").write_bytes(raw)
+    with pytest.raises(SystemExit, match="not UTF-8"):
+        air.manifest(ep / "air")
+
+
+def test_an_air_log_with_crlf_reads_as_plain_lines(tmp_path):
+    from crosstalk import air
+    ep = episode(tmp_path, day(0))
+    (ep / "air" / "air.log").write_bytes(b'{"t": "a", "step": "run start"}\r\n{"t": "b", "step": "run done"}\r\n')
+    st = air.episode_status(ep)
+    assert [e["step"] for e in st["events"]] == ["run start", "run done"] and not any("\r" in l for l in st["log_tail"])
+
+
+def test_a_used_up_budget_is_reported_not_passed_off_as_fact(page, monkeypatch):
+    monkeypatch.setattr(episodes, "MAX_TAB_BYTES", 3000)
+    ep = example_at(page.root, day(1))
+    cookie, _ = page.sign_in()
+    d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=facts", cookie=cookie)[1]
+    assert "incomplete" in (d.get("error") or "")
+    monkeypatch.setattr(episodes, "MAX_TAB_BYTES", 4 * 1024 * 1024)
+    d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=facts", cookie=cookie)[1]
+    assert not d.get("error")
+
+
+def test_the_newest_notes_survive_a_big_notes_file(page):
+    ep = page.root / day(0)
+    ep.mkdir()
+    old = "".join(episodes.note_entry(f"2027-01-0{1 + i % 5}T10:00:00+00:00", "x" * 4000) for i in range(300))
+    (ep / "NOTES.md").write_text(old + episodes.note_entry("2027-01-07T12:00:00+00:00", "the newest note"))
+    assert episodes.read_notes(ep)[0]["text"] == "the newest note"
+
+
+def test_a_marker_too_big_to_read_is_unreadable_not_after_air(page):
+    ep = example_at(page.root, day(-1))
+    (ep / "air").mkdir(exist_ok=True)
+    (ep / "air" / "sources.json").write_text(json.dumps({"stage": "before air", "pad": "x" * 300_000}))
+    assert episodes.sources_stage(ep) == "unreadable"
+    cookie, _ = page.sign_in()
+    row = page.req("GET", "/api/ui/episodes", cookie=cookie)[1]["episodes"][0]
+    assert "sources page up" not in row["status"]
+
+
+def test_pipeline_counts_nothing_through_linked_folders(tmp_path):
+    real = example_at(tmp_path, "real")
+    ep = tmp_path / day(1)
+    ep.mkdir()
+    for sub in ("plans", "script", "review", "writing"):
+        os.symlink(real / sub, ep / sub)
+    steps = {s["key"]: s for s in episodes.pipeline(ep, 1, [], None)}
+    assert steps["plan"]["count"] == 0 and steps["edit"]["count"] == 0 and steps["write"]["count"] == 0
+    assert not steps["factcheck"]["done"]
+
+
+def test_numbers_too_big_for_json_become_null(page):
+    ep = example_at(page.root, day(1))
+    (ep / "audio" / "part1" / "report.json").write_text('{"summary": {"sentences": 3, "I_LUFS": 1e400}, "sentences": []}')
+    cookie, _ = page.sign_in()
+    code, raw = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=audio", cookie=cookie)
+    assert code == 200 and isinstance(raw, dict) and "Infinity" not in json.dumps(raw)
