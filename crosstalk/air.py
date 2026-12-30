@@ -457,11 +457,15 @@ def cmd_upload(cfg, a):
                 _quiet_log(d, "upload undo FAILED: remove it by hand", filename=r["filename"], error=redact(e))
             else:
                 _quiet_log(d, "upload undone", part=r["part"], filename=r["filename"])
-        if wrote and not left:
+        if wrote:          # never leave a playable record of a cancelled upload, whatever else fails
             (d / "jingles.json").rename(d / f"jingles.{int(time.time())}.undone.json")
-        elif left:
-            # Something stayed on the station: keep a record of exactly that, so `air cleanup` can remove it.
-            write_json(d / "jingles.json", {"air_date": air_date, "parts": left, "undo_failed": True})
+        if left:
+            # Something stayed on the station: a record of exactly that, so `air cleanup` can remove it. If even
+            # this can't be written, the log lines above name each file to remove by hand.
+            try:
+                write_json(d / "jingles.json", {"air_date": air_date, "parts": left, "undo_failed": True})
+            except OSError as e:
+                _quiet_log(d, "upload undo record FAILED: remove the files above by hand", error=redact(e))
         raise
     finally:
         if held:
@@ -602,9 +606,11 @@ def episode_status(ep):
     if (Path(ep) / "air").is_symlink():
         raise SystemExit(f"{Path(ep) / 'air'}: the air folder is a link; not reading through it")
     d = Path(ep).resolve() / "air"
-    out = {"uploaded": manifest(d) if d.is_dir() else None, "pressed_raw": None, "pressed": [], "stop": False,
+    m = manifest(d) if d.is_dir() else None
+    undo = m if m and m.get("undo_failed") else None    # what a cancelled upload left: nothing will play it
+    out = {"uploaded": None if undo else m, "undo_failed": undo, "pressed_raw": None, "pressed": [], "stop": False,
            "holder": None, "log": False, "log_tail": [], "events": []}
-    out["archived"] = _archived(d) if d.is_dir() and not out["uploaded"] else None
+    out["archived"] = _archived(d) if d.is_dir() and not m else None
     pressed = d / "pressed.json"
     if pressed.exists() or pressed.is_symlink():
         out["pressed_raw"] = read_plain(pressed).strip()

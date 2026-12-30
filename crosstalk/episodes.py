@@ -160,6 +160,11 @@ def pipeline(ep, n_parts, rows, status):
         else:
             out.append({"key": key, "label": label, "count": count, "of": n_parts,
                         "done": bool(n_parts) and count >= n_parts})
+    if st.get("undo_failed"):
+        for step in out:
+            if step["key"] == "upload":
+                step.update(done=False, count=0, note="a cancelled upload left parts on the station: run Clean up, "
+                                                      "then upload again")
     return out
 
 

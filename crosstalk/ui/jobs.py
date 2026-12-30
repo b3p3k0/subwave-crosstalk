@@ -24,6 +24,7 @@ KIT = Path(__file__).resolve().parent.parent.parent     # the folder that holds 
 KILL_AFTER = 20            # seconds from Ctrl-C to a kill, when the command hasn't stopped
 NO_KILL = ("upload", "cleanup")   # these talk to the station and tidy up after a Ctrl-C: never cut short
 TAIL = 64 * 1024           # bytes of output the page gets per read
+MAX_SCRUB = 16 * 1024 * 1024   # a finished log bigger than this is left as it is (the page still redacts its reads)
 MAX_HISTORY = 50
 NAME = re.compile(r"\d{8}-\d{6}-\d{3}-[a-z]+")
 
@@ -51,8 +52,9 @@ def _alive(rec):
 
 
 class Jobs:
-    def __init__(self, cfg):
+    def __init__(self, cfg, scrub=None):
         self.cfg = cfg
+        self.scrub = scrub         # takes secrets out of a finished job's log, on disk
         self.root = Path(cfg["_root"])
         self.dir = self.root / "ui-jobs"
         self.lock = threading.Lock()
@@ -104,6 +106,7 @@ class Jobs:
             else:
                 rec.update(ended=time.time(), code=None, note="ended while the page was away; exit unknown")
                 self._write(rec)
+                self._scrub_log(rec["name"])
 
     # -- running
 
@@ -162,7 +165,33 @@ class Jobs:
         argv = [sys.executable, "-P", "-m", "crosstalk", *[str(a) for a in args]]
         return argv + ["--config", str(self.cfg["_path"])] if config else argv
 
+    def _scrub_log(self, name):
+        """Rewrite a finished job's log with this machine's secrets taken out, so no later read (after a restart,
+        with a different config) can show one."""
+        if not self.scrub or self.dir.is_symlink():
+            return
+        p = self.dir / f"{name}.log"
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    return
+                raw = f.read(MAX_SCRUB + 1)
+            if len(raw) > MAX_SCRUB:
+                return
+            clean = self.scrub(raw.decode("utf-8", "replace")).encode()
+            if clean == raw:
+                return
+            tmp = self.dir / f".{name}.{secrets.token_hex(4)}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(clean)
+            os.replace(tmp, p)
+        except OSError:
+            pass
+
     def _finish(self, rec, code):
+        self._scrub_log(rec["name"])
         with self.lock:
             rec.update(ended=time.time(), code=code)
             if rec is self.current:

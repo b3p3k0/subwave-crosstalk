@@ -389,10 +389,12 @@ async function askCleanup() {
 async function askNewEpisode(existing) {
   if (stationZone === undefined && typeof loadList === "function") await loadList();
   let today;
+  let zoneKnown = !!stationZone;
   try {
     today = new Intl.DateTimeFormat("en-CA", { timeZone: stationZone }).format(new Date());   // YYYY-MM-DD
-  } catch (e) {
+  } catch (e) {                     // a zone this browser doesn't know
     today = new Intl.DateTimeFormat("en-CA").format(new Date());
+    zoneKnown = false;
   }
   const d = new Date(`${today}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 1);
@@ -403,7 +405,7 @@ async function askNewEpisode(existing) {
     guess = g.toISOString().slice(0, 10);
   }
   const date = formInput("date", guess, { required: "" });
-  const zoneNote = stationZone ? "" : "The station's time zone isn't known yet: this guess uses this computer's calendar. Check it.";
+  const zoneNote = zoneKnown ? "" : "This browser can't use the station's time zone: this guess uses this computer's calendar. Check it.";
   const [exBox, ex] = switchBox("Start from the example episode (a plan and a script for part 1)");
   const yes = await askFirst("New episode", [
     "Runs crosstalk new: a folder for the air date with plans/, writing/, script/, review/, audio/, air/ and a PLAN.md.",

@@ -233,8 +233,39 @@ class State:
         # script it kept from an earlier run.
         self.asset_tag = secrets.token_hex(6)      # opaque: says nothing about the code it serves
         self.plain_lan = not self.loopback   # no TLS here: off this machine, everything travels in the clear
-        self.jobs = ui_jobs.Jobs(cfg)
         self.secrets_seen = set()
+        self.jobs = ui_jobs.Jobs(cfg, scrub=self.scrub_secrets)
+
+    def secrets(self):
+        """The station and writer secrets this machine holds, so a command's output never carries one to the page."""
+        cfg, found = self.cfg, []
+        try:
+            cfg = config.load(cfg["_path"]) if cfg.get("_path") else cfg     # secrets added since start-up too
+        except (SystemExit, OSError, ValueError):
+            pass
+        names = ["SUBWAVE_TOKEN", "SUBWAVE_AIR_TOKEN", "SUBWAVE_ADMIN_PASS",
+                 (cfg.get("writer") or {}).get("api_key_env") or ""]
+        found += [os.environ.get(n) for n in names if n]
+        for key in ("token_file", "air_token_file"):
+            f = (cfg.get("station") or {}).get(key)
+            if f:
+                try:
+                    found.append(config.read_secret_file(config.path_of(cfg, f)))
+                except (SystemExit, OSError, UnicodeDecodeError):
+                    pass
+        try:
+            user, pw = config.admin_login(cfg)
+            found += [pw, base64.b64encode(f"{user}:{pw}".encode()).decode()]
+        except (SystemExit, OSError, UnicodeDecodeError):
+            pass
+        with self.lock:                  # only ever grows: a secret since removed from the config stays hidden
+            self.secrets_seen.update(x for x in found if x and len(x) >= 6)
+            return sorted(self.secrets_seen, key=len, reverse=True)
+
+    def scrub_secrets(self, text):
+        for secret in self.secrets():
+            text = text.replace(secret, "[redacted]")
+        return text
 
     def new_session(self):
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
@@ -567,6 +598,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             out["error"] = f"Can't read this episode's air folder: {self._plain(e)}"
             return out
         h = st["holder"]
+        if st.get("undo_failed"):
+            n = len(st["undo_failed"].get("parts") or [])
+            out["error"] = (f"A cancelled upload left {n} part{'' if n == 1 else 's'} on the station, and nothing will "
+                            "play them: run Clean up, then upload again.")
         out["airAt"] = self._air_at(ep.name, ac)
         rows = [plain_values(r) for r in rows]
         for r in rows:
@@ -922,34 +957,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _query(self, key):
         return (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get(key) or [""])[0]
 
-    def _secrets(self):
-        """The station and writer secrets this machine holds, so a command's output never carries one to the page."""
-        cfg, found = self.st.cfg, []
-        try:
-            cfg = config.load(cfg["_path"]) if cfg.get("_path") else cfg     # secrets added since start-up too
-        except (SystemExit, OSError, ValueError):
-            pass
-        names = ["SUBWAVE_TOKEN", "SUBWAVE_AIR_TOKEN", "SUBWAVE_ADMIN_PASS",
-                 (cfg.get("writer") or {}).get("api_key_env") or ""]
-        found += [os.environ.get(n) for n in names if n]
-        for key in ("token_file", "air_token_file"):
-            f = (cfg.get("station") or {}).get(key)
-            if f:
-                try:
-                    found.append(config.read_secret_file(config.path_of(cfg, f)))
-                except (SystemExit, OSError, UnicodeDecodeError):
-                    pass
-        try:
-            user, pw = config.admin_login(cfg)
-            found += [pw, base64.b64encode(f"{user}:{pw}".encode()).decode()]
-        except (SystemExit, OSError, UnicodeDecodeError):
-            pass
-        with self.st.lock:                  # only ever grows: a secret since removed from the config stays hidden
-            self.st.secrets_seen.update(x for x in found if x and len(x) >= 6)
-            return sorted(self.st.secrets_seen, key=len, reverse=True)
-
     def _job_text(self, text):
-        for secret in self._secrets():
+        for secret in self.st.secrets():
             text = text.replace(secret, "[redacted]")
         return self._scrub(text)
 
@@ -1065,7 +1074,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return action, f"Record part {n}", ["render", script, ep / "audio" / f"part{n}"], ep.name, True
         if action == "sources":
             self._real_dirs(ep, "script", "plans", "audio", "site", "air")
-            self._no_linked_files(ep, "air/sources.json")
+            self._no_linked_files(ep, "air/sources.json", "air/air.log", "air/pressed.json")
             args = ["sources", ep, ep / "site"]
             title = body.get("title")
             if title:
@@ -1099,6 +1108,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ui_jobs.Busy as e:
             return self._error(409, str(e))
         except OSError as e:
+            run = self.st.jobs.running()
+            if run and run.get("action") in ui_jobs.NO_KILL:
+                return self._error(409, f"it started but couldn't be recorded ({self._plain(e)}), so it was cancelled "
+                                        "at once: it is taking back anything it sent. Watch the strip.")
             return self._error(409, f"couldn't start it: {self._plain(e)}")
         return self._send(200, {"ok": True, "job": self._job_out(rec, output=True)})
 
@@ -1109,8 +1122,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         force = body.get("force") is True
         if not isinstance(name, str) or not self.st.jobs.cancel(name, force):
             if again and not rec.get("ended"):
-                if rec.get("action") in ui_jobs.NO_KILL:
+                if rec.get("action") == "upload":
                     return self._error(409, "already cancelling: it is taking back what it sent to the station")
+                if rec.get("action") == "cleanup":
+                    return self._error(409, "already cancelling: it stops between deletions; run Clean up again after")
                 return self._error(409, "already cancelling: reload to see it, then Stop it if it hasn't ended")
             return self._error(409, "that action isn't running")
         return self._send(200, {"ok": True, "message": "Stopped it." if again else

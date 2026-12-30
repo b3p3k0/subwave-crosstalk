@@ -774,13 +774,19 @@ def test_a_cancel_during_the_manifest_write_takes_everything_back(desk, monkeypa
     assert desk.station.jingles == {} and not (ep / "air" / "jingles.json").exists()
 
 
-def test_an_upload_whose_pid_cannot_be_recorded_is_cancelled_not_killed(desk, monkeypatch):
+def test_an_upload_whose_pid_cannot_be_recorded_is_cancelled_not_killed(desk, monkeypatch, tmp_path):
     (desk.root / DAY).mkdir()
-    slow(desk.st.jobs, 30)
+    marker = tmp_path / "got-ctrl-c"
+    desk.st.jobs._argv = lambda args, config: [sys.executable, "-c", (
+        "import signal, sys, time\n"
+        f"def h(*a): open({str(marker)!r}, 'w').write('yes'); sys.exit(130)\n"
+        "signal.signal(signal.SIGINT, h)\n"
+        "time.sleep(30)")]
     real = desk.st.jobs._write
 
     def second_fails(rec):
         if rec.get("pid") and not rec.get("ended") and not rec.get("cancelled"):
+            time.sleep(1.5)                        # a slow disk: the upload is already under way when it fails
             raise OSError("disk full")
         return real(rec)
     monkeypatch.setattr(desk.st.jobs, "_write", second_fails)
@@ -792,6 +798,7 @@ def test_an_upload_whose_pid_cannot_be_recorded_is_cancelled_not_killed(desk, mo
     while desk.st.jobs.running() and time.time() < deadline:
         time.sleep(0.1)
     assert desk.st.jobs.running() is None
+    assert marker.read_text() == "yes"            # it got a Ctrl-C (its undo would run), not a kill
 
 
 def test_a_secret_stays_hidden_after_it_leaves_the_config(desk, monkeypatch):
@@ -812,3 +819,61 @@ def test_cleanup_ignores_markers_it_never_uses(desk, tmp_path):
     (ep / "air" / "sources.json").symlink_to(tmp_path / "m.json")
     assert desk.run({"action": "cleanup", "episode": DAY})["code"] == 0
     assert desk.station.jingles == {}
+
+
+# ---------------------------------------------------------------- from the third confirm pass
+
+def test_a_refused_undo_and_a_full_disk_still_leave_nothing_armed(desk, monkeypatch):
+    import signal as sig
+    ep = recorded(desk.root)
+    monkeypatch.setenv("SUBWAVE_TOKEN", TOKEN)
+    monkeypatch.setenv("SUBWAVE_AIR_TOKEN", TOKEN)
+    real, calls = air.write_json, []
+
+    def flaky(path, obj):
+        calls.append(path.name)
+        if len(calls) == 1:
+            real(path, obj)
+            os.kill(os.getpid(), sig.SIGINT)        # Cancel during the manifest write
+        else:
+            raise OSError(28, "No space left on device")
+    monkeypatch.setattr(air, "write_json", flaky)
+    desk.station.refuse_delete = set(desk.station.jingles) | {"jingle_0000.wav", "jingle_0001.wav"}
+    args = SimpleNamespace(episode=str(ep), date=None, dry_run=False, today=False)
+    with pytest.raises(KeyboardInterrupt):
+        air.cmd_upload(desk.cfg, args)
+    assert not (ep / "air" / "jingles.json").exists()           # nothing a run could press
+    with pytest.raises(SystemExit, match="nothing uploaded"):
+        air.cmd_run(desk.cfg, args)
+    assert "remove the files above by hand" in (ep / "air" / "air.log").read_text()
+
+
+def test_finished_logs_keep_no_secret_on_disk(desk, monkeypatch):
+    (desk.root / DAY).mkdir()
+    monkeypatch.setenv("SUBWAVE_TOKEN", "swt_disk_secret_value")
+    desk.st.jobs._argv = lambda args, config: [sys.executable, "-c", "print('leak: swt_disk_secret_value')"]
+    job = desk.run({"action": "check", "episode": DAY})
+    raw = (desk.cfg["_root"] / "ui-jobs" / f"{job['name']}.log").read_text()
+    assert "swt_disk_secret_value" not in raw and "[redacted]" in raw
+
+
+def test_sources_refuses_a_linked_air_log(desk, tmp_path):
+    ep = desk.root / DAY
+    (ep / "script").mkdir(parents=True)
+    (ep / "script" / "part1.txt").write_text("ANCHOR: Hi. [T-1]\n")
+    (ep / "air").mkdir()
+    (tmp_path / "other.log").write_text("")
+    (ep / "air" / "air.log").symlink_to(tmp_path / "other.log")
+    code, out = desk.post("/api/ui/action", {"action": "sources", "episode": DAY})
+    assert code == 400 and "air.log" in out["error"]
+
+
+def test_a_cancelled_uploads_leftovers_are_not_shown_as_uploaded(desk):
+    from crosstalk import episodes
+    ep = recorded(desk.root)
+    (ep / "air" / "jingles.json").write_text(json.dumps({"air_date": DAY, "undo_failed": True,
+                                                          "parts": [{"part": 2, "filename": "j2.wav"}]}))
+    st = air.episode_status(ep)
+    assert st["uploaded"] is None and st["undo_failed"]
+    step = [x for x in episodes.pipeline(ep, 2, [], st) if x["key"] == "upload"][0]
+    assert step["done"] is False and "run Clean up" in step["note"]
