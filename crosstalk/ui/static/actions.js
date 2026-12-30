@@ -120,20 +120,22 @@ function drawStrip(open) {
               el("span", "note-text", `${job.episode && job.episode !== view.ep ? `${job.episode} · ` : ""}${elapsed(job)}`));
   const grow = el("span", "grow");
   head.appendChild(grow);
-  if (job.running) {
-    const c = el("button", "btn sm danger", "Cancel");
+  const station = job.action === "upload" || job.action === "cleanup";
+  if (job.running && !(job.cancelled && station)) {
+    const c = el("button", "btn sm danger", job.cancelled ? "Stop" : "Cancel");
     c.type = "button";
     c.addEventListener("click", async () => {
-      const station = job.action === "upload" || job.action === "cleanup";
       const yes = await askFirst(job.cancelled ? `Stop ${job.label} now?` : `Cancel ${job.label}?`, [
         job.cancelled ? "It hasn't stopped after the Ctrl-C. Stopping it now ends it at once, without its tidying up."
-        : station ? "The command gets a Ctrl-C and finishes the part it is sending, then takes back everything it "
-          + "sent. It is never cut short, so a slow station can take a while; the strip says when it has ended."
+        : job.action === "upload" ? "The command gets a Ctrl-C and finishes the part it is sending, then takes back "
+          + "everything it sent. It is never cut short, so a slow station can take a while; the strip says when it has ended."
+        : station ? "The command gets a Ctrl-C and stops between deletions, so some parts may still be on the station. "
+          + "Run Clean up again afterwards; it skips the parts already gone."
         : "The command gets a Ctrl-C and tidies up after itself (a recording keeps the takes it finished). If it "
           + "hasn't stopped 20 seconds later, it is killed."], job.cancelled ? "Stop it" : "Cancel it", "danger");
       if (!yes) return;
       try {
-        const r = await api("/api/ui/cancel", { method: "POST", body: JSON.stringify({ name: job.name }) });
+        const r = await api("/api/ui/cancel", { method: "POST", body: JSON.stringify({ name: job.name, force: !!job.cancelled }) });
         toast(r.message);
       } catch (e) {
         toast(e.message, "err");
@@ -209,6 +211,7 @@ async function showHistory() {
 // ---- the plain text editor
 
 let editing = null;
+let editTicket = 0;           // the newest editor asked for; an older answer arriving late is dropped
 
 async function openEditor(file, opts = {}) {
   const ep = view.ep;                 // the episode asked about, whatever the page shows by the time it answers
@@ -216,13 +219,15 @@ async function openEditor(file, opts = {}) {
     toast("A save is still on its way: wait a moment.", "err");
     return;
   }
+  const ticket = ++editTicket;
   let f;
   try {
     f = await api(`/api/ui/file?episode=${encodeURIComponent(ep)}&file=${encodeURIComponent(file)}`);
   } catch (e) {
-    toast(e.message, "err", 8000);
+    if (ticket === editTicket) toast(e.message, "err", 8000);
     return;
   }
+  if (ticket !== editTicket || (editing && editing.saving)) return;
   const d = $("editDialog");
   const ta = $("editText");
   editing = { ep, file, version: f.version, start: opts.text != null ? null : f.text, max: f.maxBytes,
@@ -280,9 +285,11 @@ async function saveEditor() {
     }
   } finally {
     mine.saving = false;
-    save.disabled = false;
-    act("editCancel").disabled = false;
-    ta.readOnly = false;
+    if (editing === mine) {
+      save.disabled = false;
+      act("editCancel").disabled = false;
+      ta.readOnly = false;
+    }
   }
 }
 
@@ -396,10 +403,11 @@ async function askNewEpisode(existing) {
     guess = g.toISOString().slice(0, 10);
   }
   const date = formInput("date", guess, { required: "" });
+  const zoneNote = stationZone ? "" : "The station's time zone isn't known yet: this guess uses this computer's calendar. Check it.";
   const [exBox, ex] = switchBox("Start from the example episode (a plan and a script for part 1)");
   const yes = await askFirst("New episode", [
     "Runs crosstalk new: a folder for the air date with plans/, writing/, script/, review/, audio/, air/ and a PLAN.md.",
-    formField("Air date", date), exBox,
+    formField("Air date", date, zoneNote || null), exBox,
   ], "Make it");
   if (yes) runAction({ action: "new", date: date.value, fromExample: ex.checked });
 }
@@ -464,10 +472,8 @@ async function approvalCard(box) {
       const td = el("td", "right");
       const l = el("button", "btn sm", "Listen");
       l.type = "button";
-      l.addEventListener("click", () => {
-        heard.add(p.sha256);
-        openListen(p.part, p.source, "upload", p.sha256);
-      });
+      l.addEventListener("click", () => openListen(p.part, p.source, "upload", p.sha256,
+                                                   () => heard.add(p.sha256)));   // counted once it really plays
       td.appendChild(l);
       tr.appendChild(td);
       tb.appendChild(tr);

@@ -681,7 +681,7 @@ function length(sec) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function openListen(n, name, kind, sha) {
+function openListen(n, name, kind, sha, onPlayed) {
   const d = $("listenDialog");
   const a = $("listenAudio");
   text("listenTitle", `Part ${n} · listen · ${longDate(view.ep)}`);
@@ -690,6 +690,7 @@ function openListen(n, name, kind, sha) {
     : `Playing ${name || "the recording"} from this machine, as the recorder made it. The station levels uploads itself.`);
   a.src = `/api/ui/part?episode=${encodeURIComponent(view.ep)}&part=${n}&kind=${kind === "upload" ? "upload" : "audio"}`
     + (sha ? `&sha256=${encodeURIComponent(sha)}` : "");
+  a.onplaying = onPlayed ? () => { onPlayed(); a.onplaying = null; } : null;
   d.showModal();
   a.play().catch(() => {});
 }

@@ -39,6 +39,7 @@ class Station:
         self.received = {}         # filename -> sha256 of the audio bytes the upload carried
         self.upload_delay = 0.0    # seconds an upload takes, after the station has kept the file
         self.list_delay = 0.0      # seconds the jingle listing takes
+        self.refuse_delete = set()  # filenames the station won't delete (a fault, for the undo tests)
         self.presses = []          # filenames, in order
         self.pending = []
         self.marker = {}
@@ -183,6 +184,8 @@ def make_server(st, port=0, host="127.0.0.1"):
             if not self.authed():
                 return
             fn = self.path.split("/")[-1]
+            if fn in st.refuse_delete:
+                return self.send(500, {"error": "the station is busy"})
             if fn not in st.jingles:
                 return self.send(400, {"error": f"unknown jingle: {fn}"})
             st.jingles.pop(fn)

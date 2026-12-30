@@ -234,6 +234,7 @@ class State:
         self.asset_tag = secrets.token_hex(6)      # opaque: says nothing about the code it serves
         self.plain_lan = not self.loopback   # no TLS here: off this machine, everything travels in the clear
         self.jobs = ui_jobs.Jobs(cfg)
+        self.secrets_seen = set()
 
     def new_session(self):
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
@@ -625,13 +626,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._error(404, "no recording for upload for this part")
             f = parts[int(n) - 1]
             want = (q.get("sha256") or [""])[0]
-            if want:                        # only the version the page shows: a re-record is never heard as it
+            ctype = "audio/flac" if f.suffix == ".flac" else "audio/mpeg"
+            if want:                        # only the version the page shows: these bytes, checked and sent
                 try:
-                    if hashlib.sha256(air.read_part(f)).hexdigest() != want:
-                        return self._error(409, "this recording changed since the page showed it: look again")
+                    data = air.read_part(f)
                 except SystemExit as e:
                     return self._error(409, self._plain(e))
-            return self._stream(f, "audio/flac" if f.suffix == ".flac" else "audio/mpeg")
+                if hashlib.sha256(data).hexdigest() != want:
+                    return self._error(409, "this recording changed since the page showed it: look again")
+                return self._send(200, data, ctype)
+            return self._stream(f, ctype)
         if kind == "script":
             f = ep / "script" / f"part{n}.txt"
             if not self._inside(ep, f):
@@ -940,7 +944,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             found += [pw, base64.b64encode(f"{user}:{pw}".encode()).decode()]
         except (SystemExit, OSError, UnicodeDecodeError):
             pass
-        return sorted({x for x in found if x and len(x) >= 6}, key=len, reverse=True)
+        with self.st.lock:                  # only ever grows: a secret since removed from the config stays hidden
+            self.st.secrets_seen.update(x for x in found if x and len(x) >= 6)
+            return sorted(self.st.secrets_seen, key=len, reverse=True)
 
     def _job_text(self, text):
         for secret in self._secrets():
@@ -996,7 +1002,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if (Path(ep) / rel).is_symlink():
                 raise ValueError(f"{rel} is a link: the page doesn't act through it")
 
-    AIR_FILES = ("air/air.log", "air/run.lock", "air/jingles.json", "air/sources.json", "air/approved.json")
+    AIR_FILES = ("air/air.log", "air/run.lock", "air/jingles.json")       # what upload, dry run and clean up touch
 
     @staticmethod
     def _plain_file(f, what):
@@ -1059,7 +1065,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return action, f"Record part {n}", ["render", script, ep / "audio" / f"part{n}"], ep.name, True
         if action == "sources":
             self._real_dirs(ep, "script", "plans", "audio", "site", "air")
-            self._no_linked_files(ep, *self.AIR_FILES)
+            self._no_linked_files(ep, "air/sources.json")
             args = ["sources", ep, ep / "site"]
             title = body.get("title")
             if title:
@@ -1100,9 +1106,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         name = body.get("name")
         rec = self.st.jobs.record(name) if isinstance(name, str) else None
         again = bool(rec and rec.get("cancelled"))
-        if not isinstance(name, str) or not self.st.jobs.cancel(name):
-            if again and rec.get("action") in ui_jobs.NO_KILL and not rec.get("ended"):
-                return self._error(409, "already cancelling: it is taking back what it sent to the station")
+        force = body.get("force") is True
+        if not isinstance(name, str) or not self.st.jobs.cancel(name, force):
+            if again and not rec.get("ended"):
+                if rec.get("action") in ui_jobs.NO_KILL:
+                    return self._error(409, "already cancelling: it is taking back what it sent to the station")
+                return self._error(409, "already cancelling: reload to see it, then Stop it if it hasn't ended")
             return self._error(409, "that action isn't running")
         return self._send(200, {"ok": True, "message": "Stopped it." if again else
                                 "Cancelling: the command gets a Ctrl-C and tidies up."})

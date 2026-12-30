@@ -659,21 +659,25 @@ def test_a_second_cancel_stops_a_stuck_job_even_after_a_restart(desk):
     time.sleep(0.5)
     again = ui_jobs.Jobs(desk.cfg)                 # the page restarts: its kill timer is gone
     assert again.running()["name"] == rec["name"]
-    assert again.cancel(rec["name"])               # the second Cancel kills
+    assert not again.cancel(rec["name"])           # a second plain Cancel never kills
+    assert again.running()
+    assert again.cancel(rec["name"], force=True)   # Stop does
     deadline = time.time() + 10
     while again.running() and time.time() < deadline:
         time.sleep(0.2)
     assert again.running() is None
 
 
-def test_upload_and_cleanup_are_never_killed_by_a_second_cancel(desk):
+@pytest.mark.parametrize("action", ["upload", "cleanup"])
+def test_upload_and_cleanup_are_never_killed_by_a_second_cancel(desk, action):
     (desk.root / DAY).mkdir()
     slow(desk.st.jobs, 30)
-    rec = desk.st.jobs.start("upload", "Upload", [], DAY)
+    rec = desk.st.jobs.start(action, action, [], DAY)
     time.sleep(0.3)
     desk.st.jobs.current["cancelled"] = True       # as if the Ctrl-C had gone and it is tidying up
-    code, out = desk.post("/api/ui/cancel", {"name": rec["name"]})
+    code, out = desk.post("/api/ui/cancel", {"name": rec["name"], "force": True})
     assert code == 409 and "already cancelling" in out["error"]
+    assert desk.st.jobs.proc.poll() is None        # still running: never killed
     desk.st.jobs.proc.kill()
 
 
@@ -691,15 +695,19 @@ def test_linked_takes_and_air_files_are_refused(desk, tmp_path, linked):
     assert code == 400 and "link" in out["error"]
 
 
-def test_a_cancelled_drafts_seed_is_not_reused_and_random_seeds_avoid_taken_ones(desk):
+def test_a_cancelled_drafts_seed_is_not_reused_and_random_seeds_avoid_taken_ones(desk, monkeypatch):
     ep = desk.root / DAY
     (ep / "plans").mkdir(parents=True)
     (ep / "plans" / "part1.json").write_text(json.dumps(GOOD_PLAN))
     (ep / "writing").mkdir()
     (ep / "writing" / "request-part1-s9.json").write_text("{}")          # a draft cancelled after its request
+    (ep / "writing" / "part1-s10.txt").write_text("keep\n")
     assert desk.post("/api/ui/action", {"action": "write", "episode": DAY, "part": 1, "seed": 9})[0] == 400
+    picks = iter([9, 10, 11])                      # the first two random picks are taken
+    monkeypatch.setattr(ui.secrets, "randbelow", lambda n: next(picks))
     job = desk.run({"action": "write", "episode": DAY, "part": 1})
-    assert job["code"] == 0 and " --seed " in job["command"]
+    assert job["code"] == 0 and " --seed 11 " in job["command"]
+    assert (ep / "writing" / "part1-s10.txt").read_text() == "keep\n"
 
 
 def test_listen_refuses_a_recording_changed_since_the_page_showed_it(gated):
@@ -721,3 +729,86 @@ def test_an_encoded_admin_login_is_redacted_too(desk, monkeypatch):
     desk.st.jobs._argv = lambda args, config: [sys.executable, "-c", f"print('Basic {basic} / hunter22secret')"]
     job = desk.run({"action": "check", "episode": DAY})
     assert basic not in job["output"] and "hunter22secret" not in job["output"]
+
+
+# ---------------------------------------------------------------- from the second confirm pass
+
+def test_cancel_during_the_manifest_write_with_a_refused_delete_keeps_a_record_for_cleanup(desk, monkeypatch):
+    import signal as sig
+    ep = recorded(desk.root)
+    monkeypatch.setenv("SUBWAVE_TOKEN", TOKEN)
+    monkeypatch.setenv("SUBWAVE_AIR_TOKEN", TOKEN)
+    real, calls = air.write_json, []
+
+    def then_cancel(path, obj):                   # Cancel lands while the manifest is being written
+        real(path, obj)
+        calls.append(path.name)
+        if len(calls) == 1:
+            os.kill(os.getpid(), sig.SIGINT)
+    monkeypatch.setattr(air, "write_json", then_cancel)
+    desk.station.refuse_delete = {"jingle_0001.wav"}
+    args = SimpleNamespace(episode=str(ep), date=None, dry_run=False, today=False)
+    with pytest.raises(KeyboardInterrupt):
+        air.cmd_upload(desk.cfg, args)
+    assert list(desk.station.jingles) == ["jingle_0001.wav"]          # part 2 stayed on the station
+    m = json.loads((ep / "air" / "jingles.json").read_text())
+    assert m["undo_failed"] is True and [p["part"] for p in m["parts"]] == [2]
+    with pytest.raises(SystemExit, match="run `air cleanup`"):
+        air.cmd_run(desk.cfg, args)
+    desk.station.refuse_delete = set()
+    assert air.cmd_cleanup(desk.cfg, args) == 0 and desk.station.jingles == {}
+
+
+def test_a_cancel_during_the_manifest_write_takes_everything_back(desk, monkeypatch):
+    import signal as sig
+    ep = recorded(desk.root)
+    monkeypatch.setenv("SUBWAVE_TOKEN", TOKEN)
+    real = air.write_json
+
+    def then_cancel(path, obj):
+        real(path, obj)
+        os.kill(os.getpid(), sig.SIGINT)
+    monkeypatch.setattr(air, "write_json", then_cancel)
+    with pytest.raises(KeyboardInterrupt):
+        air.cmd_upload(desk.cfg, SimpleNamespace(episode=str(ep), date=None, dry_run=False, today=False))
+    assert desk.station.jingles == {} and not (ep / "air" / "jingles.json").exists()
+
+
+def test_an_upload_whose_pid_cannot_be_recorded_is_cancelled_not_killed(desk, monkeypatch):
+    (desk.root / DAY).mkdir()
+    slow(desk.st.jobs, 30)
+    real = desk.st.jobs._write
+
+    def second_fails(rec):
+        if rec.get("pid") and not rec.get("ended") and not rec.get("cancelled"):
+            raise OSError("disk full")
+        return real(rec)
+    monkeypatch.setattr(desk.st.jobs, "_write", second_fails)
+    code, out = desk.post("/api/ui/action", {"action": "upload", "episode": DAY})
+    assert code == 409
+    rec = desk.st.jobs.current
+    assert rec["cancelled"] and "cancelled at once" in rec["note"]   # a Ctrl-C, so its undo runs
+    deadline = time.time() + 10
+    while desk.st.jobs.running() and time.time() < deadline:
+        time.sleep(0.1)
+    assert desk.st.jobs.running() is None
+
+
+def test_a_secret_stays_hidden_after_it_leaves_the_config(desk, monkeypatch):
+    (desk.root / DAY).mkdir()
+    monkeypatch.setenv("SUBWAVE_TOKEN", "swt_old_secret_value")
+    desk.st.jobs._argv = lambda args, config: [sys.executable, "-c", "print('old: swt_old_secret_value')"]
+    job = desk.run({"action": "check", "episode": DAY})
+    assert "swt_old_secret_value" not in job["output"]
+    monkeypatch.delenv("SUBWAVE_TOKEN")
+    again = desk.get(f"/api/ui/job?name={job['name']}")[1]
+    assert "swt_old_secret_value" not in again["output"]
+
+
+def test_cleanup_ignores_markers_it_never_uses(desk, tmp_path):
+    ep = recorded(desk.root)
+    assert desk.run({"action": "upload", "episode": DAY})["code"] == 0
+    (tmp_path / "m.json").write_text("{}")
+    (ep / "air" / "sources.json").symlink_to(tmp_path / "m.json")
+    assert desk.run({"action": "cleanup", "episode": DAY})["code"] == 0
+    assert desk.station.jingles == {}

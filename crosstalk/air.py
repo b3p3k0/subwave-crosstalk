@@ -104,9 +104,18 @@ def log(d, step, quiet=False, **kw):
         f.write(line + "\n")
 
 
+def _quiet_log(d, step, **kw):
+    """A log line during an undo: a log that can't be written must not stop the undo."""
+    try:
+        log(d, step, **kw)
+    except OSError:
+        pass
+
+
 def write_json(path, obj):
-    tmp = path.with_suffix(".tmp")
-    with open(tmp, "w") as f:
+    tmp = path.with_name(f".{path.stem}.{secrets.token_hex(4)}.tmp")      # new each time, never through a link
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w") as f:
         json.dump(obj, f, indent=1)
         f.flush()
         os.fsync(f.fileno())
@@ -204,7 +213,11 @@ def manifest(d):
         return None
     m = json.loads(read_plain(f))
     parts = m.get("parts") or []
-    if [p.get("part") for p in parts] != list(range(1, len(parts) + 1)):
+    nums = [p.get("part") for p in parts]
+    if m.get("undo_failed") is True:     # what an undone upload left on the station: for `cleanup`, never for air
+        if not all(isinstance(n, int) for n in nums) or nums != sorted(set(nums)):
+            raise SystemExit(f"{f}: parts must be in order, each once")
+    elif nums != list(range(1, len(parts) + 1)):
         raise SystemExit(f"{f}: parts must be 1..N in order")
     names = [p.get("filename") for p in parts]
     if not all(names) or len(set(names)) != len(names):
@@ -275,8 +288,9 @@ def approve(ep, rows, by):
     if (Path(ep) / "air").is_symlink():
         raise SystemExit("the episode's air folder is a link: not writing through it")
     d = air_dir(ep)
-    if (d / "approved.json").is_symlink():
-        raise SystemExit(f"{d / 'approved.json'} is a link: not writing through it")
+    for name in ("approved.json", "air.log"):
+        if (d / name).is_symlink():
+            raise SystemExit(f"{d / name} is a link: not writing through it")
     at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     tmp = d / f".approved.{secrets.token_hex(4)}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
@@ -434,14 +448,20 @@ def cmd_upload(cfg, a):
         if interrupted:                    # a cancel during the write: the record goes too, nothing stays armed
             raise KeyboardInterrupt
     except BaseException:
+        left = []
         for r in done:  # never leave half an episode on the station
             try:
                 station.request("DELETE", station.jingle_path(r["filename"]))
-                log(d, "upload undone", part=r["part"], filename=r["filename"])
             except Exception as e:
-                log(d, "upload undo FAILED: remove it by hand", filename=r["filename"], error=redact(e))
-        if wrote:
+                left.append(r)
+                _quiet_log(d, "upload undo FAILED: remove it by hand", filename=r["filename"], error=redact(e))
+            else:
+                _quiet_log(d, "upload undone", part=r["part"], filename=r["filename"])
+        if wrote and not left:
             (d / "jingles.json").rename(d / f"jingles.{int(time.time())}.undone.json")
+        elif left:
+            # Something stayed on the station: keep a record of exactly that, so `air cleanup` can remove it.
+            write_json(d / "jingles.json", {"air_date": air_date, "parts": left, "undo_failed": True})
         raise
     finally:
         if held:
@@ -730,6 +750,8 @@ def cmd_dry_run(cfg, a):
         notes.append("nothing uploaded yet: run `air upload` next, then this dry run again to check the parts")
     else:
         today = dt.datetime.now(tz).date().isoformat()
+        if m.get("undo_failed"):
+            issues.append("the last upload was cancelled and not fully taken back: run `air cleanup`, then upload again")
         if m["air_date"] != today:
             notes.append(f"air date is {m['air_date']}; a run today ({today}) would refuse")
         if (d / "pressed.json").exists():
@@ -778,6 +800,8 @@ def cmd_run(cfg, a):
     m = manifest(d)
     if not m:
         raise SystemExit("nothing uploaded for this episode")
+    if m.get("undo_failed"):
+        raise SystemExit("this upload was cancelled and couldn't be fully taken back: run `air cleanup`, then upload again")
     today = dt.datetime.now(tz).date()
     if m["air_date"] != today.isoformat():
         raise SystemExit(f"this episode is for {m['air_date']}; today is {today.isoformat()} ({tz.key})")

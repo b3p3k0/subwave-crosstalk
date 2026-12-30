@@ -135,6 +135,16 @@ class Jobs:
             try:
                 self._write(rec)
             except OSError as e:             # a run the record can't find after a restart is a run nobody sees
+                if action in NO_KILL:
+                    # Never killed: a Ctrl-C, so it takes back anything it sent. Watched from memory till it ends.
+                    try:
+                        os.killpg(proc.pid, signal.SIGINT)
+                    except OSError:
+                        pass
+                    rec.update(cancelled=True, note=f"cancelled at once: couldn't record it ({e.strerror or e})")
+                    self.current, self.proc = rec, proc
+                    threading.Thread(target=self._wait, args=(rec, proc), daemon=True).start()
+                    raise
                 proc.kill()
                 proc.wait()
                 rec.update(ended=time.time(), code=None, note=f"stopped at once: couldn't record it ({e.strerror or e})")
@@ -171,7 +181,7 @@ class Jobs:
         rec["note"] = "ended while the page was away; exit unknown"
         self._finish(rec, None)
 
-    def cancel(self, name):
+    def cancel(self, name, force=False):
         """Ctrl-C to the command's process group, so its own clean-up runs (an upload takes back what it sent);
         a kill KILL_AFTER seconds later if it hasn't ended."""
         with self.lock:
@@ -183,9 +193,10 @@ class Jobs:
                 return False
             pgid = rec["pid"]
             if rec.get("cancelled"):
-                # A second Cancel: upload and clean up are tidying up on the station and are left to finish;
-                # anything else that hasn't stopped (or lost its kill timer to a restart of the page) is killed.
-                if rec.get("action") in NO_KILL:
+                # Stop, after a Cancel: upload and clean up are tidying up on the station and are left to finish;
+                # anything else that hasn't stopped (or lost its kill timer to a restart of the page) is killed,
+                # but only when the person asked for that (force), never as a second plain Cancel.
+                if rec.get("action") in NO_KILL or not force:
                     return False
                 try:
                     os.killpg(pgid, signal.SIGKILL)
