@@ -336,6 +336,9 @@ class Jobs:
                 rec = self.record(n)
                 if rec and rec.get("action") in actions:
                     return rec
+                # the newest run of these can't be read: it is still the newest, never an older one in its place
+                return {"name": n, "action": n.rsplit("-", 1)[-1], "label": "an unreadable run", "ended": True,
+                        "code": None, "started": None}
         return None
 
     def history(self, episode=None, limit=MAX_HISTORY):

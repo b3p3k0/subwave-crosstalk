@@ -232,7 +232,7 @@ async function openEditor(file, opts = {}) {
   if (ticket !== editTicket || (editing && editing.saving)) return;
   const d = $("editDialog");
   const ta = $("editText");
-  editing = { ep, file, setup, version: f.version, start: opts.text != null ? null : f.text, max: f.maxBytes,
+  editing = { ep, file, setup, name: f.name, version: f.version, start: opts.text != null ? null : f.text, max: f.maxBytes,
               discard: false, saving: false };
   ta.value = opts.text != null ? opts.text : f.text;
   text("editTitle", setup ? `${opts.title || "Edit"} · ${f.name}` : `${opts.title || "Edit"} · ${shortDate(ep)} · ${file}`);
@@ -278,7 +278,7 @@ async function saveEditor() {
   ta.readOnly = true;            // what is saved is what is on screen
   try {
     const r = await api(mine.setup ? "/api/ui/setup/file" : "/api/ui/file", { method: "POST", body: JSON.stringify(
-      mine.setup ? { file: mine.file, text: sent, version: mine.version }
+      mine.setup ? { file: mine.file, name: mine.name, text: sent, version: mine.version }
                  : { episode: mine.ep, file: mine.file, text: sent, version: mine.version }) });
     mine.version = r.version;
     mine.start = sent;

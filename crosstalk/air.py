@@ -424,7 +424,7 @@ def cmd_check(cfg, a):
         rows.append(("air_token", f"air token: cannot read the seam ({redact(e)})"))
     problems = [p for _, p in rows if p]
     for p in problems:
-        print("PROBLEM:", p)
+        print("PROBLEM:", redact(p))
     print("ok: safe to upload and run" if not problems else f"{len(problems)} problem(s)")
     if getattr(a, "report", None):
         write_json(Path(a.report), {"started": started, "at": time.time(), "failed": bool(problems), "complete": True,
@@ -581,11 +581,11 @@ def cmd_ids(cfg, a):
     station = Subwave(cfg)
     s = station.settings()
     print("shows:")
-    for x in sorted(s.get("shows") or [], key=lambda x: x.get("name", "")):
-        print(f"  {x.get('id')}  {x.get('name', '')}")
+    for x in sorted(s.get("shows") or [], key=lambda x: str(x.get("name", ""))):
+        print(redact(f"  {x.get('id')}  {x.get('name', '')}"))
     print("personas:")
-    for pid, p in sorted(station.personas().items(), key=lambda kv: kv[1].get("name", "")):
-        print(f"  {pid}  {p.get('name', '')}")
+    for pid, p in sorted(station.personas().items(), key=lambda kv: str(kv[1].get("name", ""))):
+        print(redact(f"  {pid}  {p.get('name', '')}"))
     return 0
 
 

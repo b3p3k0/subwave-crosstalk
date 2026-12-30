@@ -158,7 +158,7 @@ function stepStation(g) {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
   }
-  const mark = !air || !air.reported ? badge("not checked", "") : problems ? badge(`${problems} problem`, "danger")
+  const mark = !air || !air.reported ? badge("not checked", "") : problems ? badge(problems === 1 ? "1 problem" : `${problems} problems`, "danger")
     : badge("checked", "solid");
   const [s, body] = card("5 · Station setup", "in the station's admin · checked by air check where it can be", [link], mark);
   body.appendChild(table(["What", "How the page knows", ""], g.station.map((r) => {
@@ -291,7 +291,7 @@ function draw() {
   const count = $("readyCount");
   count.hidden = false;
   count.textContent = `${g.ready} of ${g.of} steps ready`;
-  if (g.stationName) text("station", g.stationName);
+  text("station", g.stationName || "Crosstalk");
   const admin = $("stationAdmin");
   if (g.stationAdmin) {
     admin.href = g.stationAdmin;

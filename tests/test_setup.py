@@ -582,3 +582,124 @@ def test_a_config_of_the_wrong_shape_opens_setup(bare, bad):
     g = b.get("/api/ui/setup")[1]
     assert g["setupOnly"] and g["configProblem"]
     assert b.get("/api/ui/session")[0] == 200
+
+
+# ---- the review's findings (confirm pass)
+
+def test_a_new_user_sets_where_logins_go_until_the_first_is_paired(bare, tmp_path):
+    b = bare()
+    assert b.post("/api/ui/setup/start", {})[0] == 200
+    f = b.get("/api/ui/setup/file?file=config")[1]
+    mine = f["text"].replace("http://127.0.0.1:7700/api", "http://127.0.0.1:7711/api", 1)
+    assert mine != f["text"]
+    code, out = b.post("/api/ui/setup/file", {"file": "config", "text": mine, "version": f["version"]})
+    assert code == 200, out
+    cfg = config.load(b.path)
+    tok = config.path_of(cfg, cfg["station"]["token_file"])
+    tok.parent.mkdir(parents=True, exist_ok=True)
+    tok.write_text("swt_now_paired_secret\n")
+    tok.chmod(0o600)
+    f = b.get("/api/ui/setup/file?file=config")[1]
+    again = f["text"].replace("http://127.0.0.1:7711/api", "http://127.0.0.1:7722/api", 1)
+    code, out = b.post("/api/ui/setup/file", {"file": "config", "text": again, "version": f["version"]})
+    assert code == 400 and "holds a login" in out["error"]
+
+
+def test_start_from_the_example_only_before_a_config_loads(desk):
+    desk.cfg["_path"].rename(desk.cfg["_path"].with_name("moved.toml"))
+    code, out = desk.post("/api/ui/setup/start", {})
+    assert code == 409 and not desk.cfg["_path"].exists()
+
+
+def test_page_never_moves_the_folders_it_works_in(desk):
+    f = desk.get("/api/ui/setup/file?file=config")[1]
+    text = f["text"].replace('episodes = "episodes"', 'episodes = "elsewhere"')
+    code, out = desk.post("/api/ui/setup/file", {"file": "config", "text": text, "version": f["version"]})
+    assert code == 400 and "ui.episodes" in out["error"]
+
+
+@pytest.mark.parametrize("where", ["token", "secrets/a.md", "crosstalk.toml", "../a.md"])
+def test_a_config_save_never_points_a_note_at_a_secret(desk, where):
+    f = desk.get("/api/ui/setup/file?file=config")[1]
+    text = f["text"].replace('soul_file = "cast/a.md"', f'soul_file = "{where}"')
+    code, out = desk.post("/api/ui/setup/file", {"file": "config", "text": text, "version": f["version"]})
+    assert code == 400 and "soul_file" in out["error"]
+    ok = f["text"].replace('soul_file = "cast/a.md"', 'soul_file = "cast/b.md"')
+    assert desk.post("/api/ui/setup/file", {"file": "config", "text": ok, "version": f["version"]})[0] == 200
+
+
+def test_the_config_and_hard_links_to_logins_are_never_notes(tmp_path):
+    (tmp_path / "show.txt").write_text("[show]\n")
+    (tmp_path / "token").write_text("x\n")
+    os.link(tmp_path / "token", tmp_path / "alias.md")
+    cfg = {"_root": tmp_path, "_path": tmp_path / "show.txt", "station": {"token_file": "token"}}
+    assert ui_setup.inside(cfg, "show.txt") is None
+    assert ui_setup.inside(cfg, "alias.md") is None
+    assert ui_setup.inside(cfg, "notes.md") == "notes.md"
+
+
+def test_escaped_logins_in_the_config_are_found(desk):
+    touch_config(desk, 'api = "http://127.0.0.1', 'api = "http://u:p\\u0040127.0.0.1')
+    assert desk.get("/api/ui/setup/file?file=config")[0] == 409
+
+
+def test_report_redaction_keeps_the_structure():
+    from crosstalk import check, http
+    http.register_secret("hunter2hunter2")
+    out = check._redacted({"BYPASS": {"detail": "pass: hunter2hunter2", "n": 3}, "rows": ["token=abc"]})
+    assert out["BYPASS"]["n"] == 3 and "hunter2hunter2" not in json.dumps(out)
+    json.loads(json.dumps(out))
+
+
+def test_a_malformed_report_never_breaks_the_session(desk, tmp_path):
+    desk.run({"action": "selfcheck"})
+    rep = tmp_path / "ui-jobs" / "setup-check.json"
+    body = json.loads(rep.read_text())
+    body["rows"] = 5
+    rep.write_text(json.dumps(body))
+    assert desk.get("/api/ui/session")[0] == 200
+    assert not desk.get("/api/ui/setup")[1]["checks"]["check"]["reported"]
+
+
+def test_a_note_remapped_while_open_is_not_saved(desk, tmp_path):
+    f = desk.get("/api/ui/setup/file?file=note:ANCHOR")[1]
+    touch_config(desk, 'soul_file = "cast/a.md"', 'soul_file = "cast/g.md"')
+    code, out = desk.post("/api/ui/setup/file", {"file": "note:ANCHOR", "name": f["name"], "text": "mine\n",
+                                                 "version": f["version"]})
+    assert code == 409
+    assert (tmp_path / "cast" / "g.md").read_text().startswith("The guest")
+
+
+def test_a_paired_token_works_for_the_checks(desk):
+    touch_config(desk, 'air_token_file = "token"', 'air_token_file = "air.token"')
+    assert desk.run({"action": "pair", "kind": "air", "code": "123456"})["code"] == 0
+    job = desk.run({"action": "aircheck"})
+    assert job["code"] == 0, job["output"]
+
+
+def test_a_take_changed_after_the_check_doesnt_play(desk, tmp_path):
+    desk.run({"action": "say", "line": "Hello."})
+    (tmp_path / "check-voices" / "anchor.wav").write_bytes(b"RIFF something else entirely")
+    h = next(h for h in desk.get("/api/ui/setup")[1]["hosts"] if h["tag"] == "ANCHOR")
+    assert h["take"] is None
+    assert desk.get("/api/ui/take?tag=ANCHOR")[0] == 404
+
+
+def test_an_unreadable_newest_run_hides_older_answers(desk, tmp_path):
+    desk.run({"action": "selfcheck"})
+    (tmp_path / "ui-jobs" / "29991231-235959-999-selfcheck.json").write_text("{not json")
+    assert not desk.get("/api/ui/setup")[1]["checks"]["check"]["reported"]
+
+
+def test_an_empty_or_blank_token_file_is_never_used(desk, tmp_path):
+    (tmp_path / "token").write_text("  \n")
+    g = desk.get("/api/ui/setup")[1]
+    assert all("empty" in r["state"] for r in g["logins"])
+    with pytest.raises(SystemExit):
+        config.auth_header(config.load(desk.cfg["_path"]), "prep")
+
+
+def test_a_note_under_an_unknown_home_never_breaks_the_page(desk):
+    touch_config(desk, 'soul_file = "cast/a.md"', 'soul_file = "~nosuchuser_xyz/a.md"')
+    assert desk.get("/api/ui/session")[0] == 200
+    assert desk.get("/api/ui/setup")[0] == 200

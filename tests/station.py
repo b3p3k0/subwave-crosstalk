@@ -49,6 +49,7 @@ class Station:
         self.pair_code = "123456"    # the one pairing code that works, once
         self.pair_scopes = ["air", "read"]
         self.paired = []             # (code sent, name) for every pairing asked for
+        self.issued = []             # tokens pairing handed out: they log in like the first one
         self.pair_echo = False       # a failed pairing whose error repeats the code it was sent (a fault)
         self.preview_fail = False    # the voice preview answers 500 (a fault)
         self.lock = threading.Lock()
@@ -110,7 +111,7 @@ def make_server(st, port=0, host="127.0.0.1"):
             self.wfile.write(body)
 
         def authed(self):
-            if self.headers.get("Authorization") != f"Bearer {st.token}":
+            if self.headers.get("Authorization") not in [f"Bearer {t}" for t in [st.token, *st.issued]]:
                 self.send(401, {"error": "unauthorized"})
                 return False
             return True
@@ -165,7 +166,8 @@ def make_server(st, port=0, host="127.0.0.1"):
                     return self.send(403, {"error": f"bad or used pairing code {body.get('code')}" if st.pair_echo
                                            else "bad or used pairing code"})
                 st.pair_code = None
-                return self.send(200, {"token": f"swt_paired_{len(st.paired):04d}_secret", "scopes": st.pair_scopes})
+                st.issued.append(f"swt_paired_{len(st.paired):04d}_secret")
+                return self.send(200, {"token": st.issued[-1], "scopes": st.pair_scopes})
             if not self.authed():
                 return
             raw = self.read_body()

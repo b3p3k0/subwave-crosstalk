@@ -295,12 +295,16 @@ characters are not redacted.
 
 Built as drawn, with these rules from the first review:
 
-- **Where logins go is not the page's to change.** Once a config has loaded, a save from the page that changes
-  `station.api`, `station.token_file`, `station.air_token_file`, `station.admin_env_file`, `station.allow_plain_http`,
-  `writer.url`, `writer.api_key_env` or `ui.password_file` is refused; a person changes those in a text editor and the
-  page reads the file again. A config holding a login (a `user:password@` URL, or a known secret) is neither shown nor
-  saved. Notes and house rules are `.md` or `.txt` inside the config's folder, never a login file, never under
-  `ui-jobs/`, `check-voices/` or `secrets/`.
+- **Where logins go is not the page's to change while there is a login to send.** While this machine holds any login
+  the kit would send (a token or admin login in the environment, the writer's key, or a token or admin file the config
+  names), a save from the page that changes `station.api`, `station.token_file`, `station.air_token_file`,
+  `station.admin_env_file`, `station.allow_plain_http`, `writer.url`, `writer.api_key_env` or `ui.password_file` is
+  refused; a person changes those in a text editor and the page reads the file again. Before the first token is paired
+  there is nothing to send, so a new user sets them up on the page. `ui.episodes` and `outlets.file` are never moved
+  from the page. A config holding a login (a `user:password@` URL, or a known secret, also behind TOML escapes) is
+  neither shown nor saved. Notes and house rules are `.md` or `.txt` inside the config's folder, never the config
+  itself or a login file (by path, link or hard link), never under `ui-jobs/`, `check-voices/` or `secrets/`; a
+  config save that names a new note path is held to the same rule, since the writer sends notes to the model.
 - **The config is read again when its file changes.** A config that doesn't load leaves the last good one in use, with
   the problem on Setup. A reload that names a different page password file stays a problem until the page restarts.
 - **What only the station knows comes from reports.** `check --report` and `air check --report` write private JSON
@@ -312,6 +316,8 @@ Known limits, accepted:
 
 - In Setup-only mode (no config has loaded yet) every key can be edited, the login settings included: there is no
   last good config to hold them to.
+- The config is read again when edited elsewhere: a change made in a text editor while a Stop dialog is open applies
+  to the Stop (the page itself never moves the episodes folder).
 - Two reads of the page's state within one request can straddle a reload; the commands read the config file
   themselves, so what runs is always one version of it.
 - Runs are ordered by the machine's clock: a clock set backwards can make an older run look newest.

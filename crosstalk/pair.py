@@ -43,7 +43,7 @@ def main(argv=None):
     if not token:
         raise SystemExit("the station answered without a token")
     http.register_secret(token)
-    scopes = sorted(res.get("scopes") or [])
+    scopes = sorted(http.redact(s) for s in res.get("scopes") or [] if isinstance(s, str))
     want = ["admin"] if a.kind == "prep" else ["air", "read"]
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

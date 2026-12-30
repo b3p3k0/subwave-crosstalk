@@ -140,7 +140,11 @@ def login(cfg, kind):
         return dict(row, state="not a plain file you own")
     if s.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         return dict(row, state=f"readable by others: chmod 600 {row['file']}")
-    if s.st_size == 0:
+    try:
+        empty = not config.read_secret_file(p)       # read here only to see that it holds something; never sent on
+    except (SystemExit, OSError, UnicodeDecodeError) as e:
+        return dict(row, state=f"can't read it: {e}")
+    if empty:
         return dict(row, state="empty: delete it, then pair again")
     return dict(row, ok=True, state=f"paired · mode {stat.S_IMODE(s.st_mode):o}")
 
@@ -181,12 +185,27 @@ def read_report(cfg, root, which, jobs):
         rep = json.loads(raw) if len(raw) <= MAX_REPORT else None
     except (ValueError, UnicodeDecodeError):
         rep = None
-    if not isinstance(rep, dict) or rep.get("job") != run.get("name") or rep.get("complete") is not True:
+    if not _well_formed(rep) or rep.get("job") != run.get("name") or rep.get("complete") is not True:
         return None, run, "didn't finish its report: see its output"
     if rep.get("fingerprint") != config.fingerprint(cfg):
         return None, run, "the config changed since: run it again"
     rep = dict(rep, failed=bool(rep.get("failed")) or run.get("code") != 0)
     return rep, run, None
+
+
+def _well_formed(rep):
+    """A report the page can read without tripping: the fields it uses have the types it expects."""
+    if not isinstance(rep, dict) or not isinstance(rep.get("rows"), list):
+        return False
+    if not all(isinstance(r, dict) for r in rep["rows"]):
+        return False
+    if "hosts" in rep and not (isinstance(rep["hosts"], dict) and all(isinstance(h, dict) for h in rep["hosts"].values())):
+        return False
+    said = rep.get("said")
+    if said is not None and not (isinstance(said, dict) and isinstance(said.get("files"), dict)
+                                 and all(isinstance(f, dict) for f in said["files"].values())):
+        return False
+    return isinstance(rep.get("started", 0), (int, float))
 
 
 def report_path(root, which):
@@ -198,19 +217,31 @@ def open_take(root, tag):
     return _open_in(root, TAKES, f"{tag.lower()}.wav")
 
 
-def take_time(root, tag, check):
-    """When this host's take was made, if it is the one the latest complete check recorded; else None."""
-    said = (check or {}).get("said") if isinstance((check or {}).get("said"), dict) else None
-    if not said or tag not in (said.get("files") or {}):
+def current_take(root, tag, check):
+    """This host's take, open, if it is exactly the file the latest complete check recorded (same inode, size and
+    time); else None. A take made or changed by anything else doesn't count and doesn't play."""
+    said = (check or {}).get("said")
+    want = (said or {}).get("files", {}).get(tag) if isinstance(said, dict) else None
+    if not isinstance(want, dict):
         return None
     fd = open_take(root, tag)
     if fd is None:
         return None
+    s = os.fstat(fd)
+    if (s.st_ino, s.st_size, s.st_mtime_ns) != (want.get("ino"), want.get("size"), want.get("mtime_ns")):
+        os.close(fd)
+        return None
+    return fd
+
+
+def take_time(root, tag, check):
+    fd = current_take(root, tag, check)
+    if fd is None:
+        return None
     try:
-        made = os.fstat(fd).st_mtime
+        return os.fstat(fd).st_mtime
     finally:
         os.close(fd)
-    return made if made >= (check.get("started") or 0) else None
 
 
 EDITABLE_NOTES = (".md", ".txt")
@@ -234,13 +265,33 @@ def inside(cfg, rel):
         return None
     if not norm.lower().endswith(EDITABLE_NOTES) or Path(norm).parts[0] in NOT_NOTES:
         return None
-    st = cfg.get("station") or {}
-    logins = [st.get(k) for k in ("token_file", "air_token_file", "admin_env_file")]
-    logins.append((cfg.get("ui") or {}).get("password_file"))
-    for f in logins:
-        if isinstance(f, str) and f and os.path.normpath(str(config.path_of(cfg, f))) == os.path.join(root, norm):
+    target = os.path.join(root, norm)
+    for f in protected(cfg):
+        if os.path.realpath(f) == os.path.realpath(target) or _same_file(f, target):
             return None
     return norm
+
+
+def protected(cfg):
+    """Files the page never opens as a note: the config itself and every login file it names."""
+    st = cfg.get("station") or {}
+    out = [str(cfg["_path"])] if cfg.get("_path") else []
+    for f in [st.get(k) for k in ("token_file", "air_token_file", "admin_env_file")] + \
+             [(cfg.get("ui") or {}).get("password_file")]:
+        if isinstance(f, str) and f:
+            try:
+                out.append(str(config.path_of(cfg, f)))
+            except RuntimeError:          # ~someone who doesn't exist
+                pass
+    return out
+
+
+def _same_file(a, b):
+    """True when A and B are one file (a hard link, or a path through a linked folder)."""
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return False
 
 
 def hosts(cfg, root, check):
@@ -248,7 +299,10 @@ def hosts(cfg, root, check):
     out = []
     for tag, h in (cfg.get("cast") or {}).items():
         note = h.get("soul_file")
-        note_ok = isinstance(note, str) and bool(note) and config.path_of(cfg, note).is_file()
+        try:
+            note_ok = isinstance(note, str) and bool(note) and config.path_of(cfg, note).is_file()
+        except (RuntimeError, OSError):        # ~someone who doesn't exist
+            note_ok = False
         r = rep.get(tag) if isinstance(rep.get(tag), dict) else {}
         out.append({"tag": tag, "name": h.get("name") or "", "anchor": tag == (cfg.get("show") or {}).get("anchor"),
                     "persona": h.get("persona") or "", "onStation": r.get("on_station"),
@@ -287,6 +341,28 @@ def station_rows(air):
                      "state": "problem", "problem": got["air_token"].get("problem") or ""})
     rows += [{"what": w, "how": "can't tell: your step", "state": "yours", "problem": ""} for w in YOURS]
     return rows
+
+
+def logins_exist(cfg):
+    """Whether this machine holds any login the kit would send: a token or admin login in the environment, the
+    writer's key, or a token or admin login file the config names. While none does, the page may still say where
+    logins go; once one does, a person changes that in a text editor."""
+    names = ["SUBWAVE_TOKEN", "SUBWAVE_AIR_TOKEN", "SUBWAVE_ADMIN_PASS"]
+    key_env = (cfg.get("writer") or {}).get("api_key_env")
+    if isinstance(key_env, str) and key_env:
+        names.append(key_env)
+    if any(os.environ.get(n) for n in names):
+        return True
+    st = cfg.get("station") or {}
+    for k in ("token_file", "air_token_file", "admin_env_file"):
+        f = st.get(k)
+        if isinstance(f, str) and f:
+            try:
+                if os.path.lexists(config.path_of(cfg, f)):
+                    return True
+            except RuntimeError:
+                return True              # can't tell: treat it as held
+    return False
 
 
 def gather(cfg, root, jobs, problem=None, setup_only=False):

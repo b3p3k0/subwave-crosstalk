@@ -112,8 +112,7 @@ def main(argv=None):
         report["said"] = {"line": a.say, "files": {}}
         try:
             for tag in cfg["cast"]:
-                save_take(dfd, f"{tag.lower()}.wav", voices.render(a.say, tag))
-                report["said"]["files"][tag] = f"{tag.lower()}.wav"
+                report["said"]["files"][tag] = save_take(dfd, f"{tag.lower()}.wav", voices.render(a.say, tag))
                 print(f"rendered check-voices/{tag.lower()}.wav")
         finally:
             os.close(dfd)
@@ -146,7 +145,10 @@ def save_take(dfd, name, audio):
     try:
         with os.fdopen(fd, "wb") as fh:
             write_wav(fh, audio)
+            fh.flush()
+            s = os.fstat(fh.fileno())
         os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        return {"name": name, "ino": s.st_ino, "size": s.st_size, "mtime_ns": s.st_mtime_ns}   # this take, exactly
     except BaseException:
         try:
             os.unlink(tmp, dir_fd=dfd)
@@ -157,4 +159,15 @@ def save_take(dfd, name, audio):
 
 def write_report(path, report):
     from .air import write_json
-    write_json(Path(path), json.loads(http.redact(json.dumps(dict(report, at=time.time())))), 0o600)
+    write_json(Path(path), _redacted(dict(report, at=time.time())), 0o600)
+
+
+def _redacted(v):
+    """Every string in the report redacted on its own: the structure and the keys are left alone."""
+    if isinstance(v, str):
+        return http.redact(v)
+    if isinstance(v, dict):
+        return {k: _redacted(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_redacted(x) for x in v]
+    return v

@@ -147,6 +147,8 @@ def auth_header(cfg, kind="prep"):
     token = os.environ.get(env)
     if not token and st.get(key):
         token = read_secret_file(path_of(cfg, st[key]))
+        if not token:          # a named token file that is empty is a problem, never a quiet fall back to the admin login
+            raise ConfigError(f"{st[key]} is empty: delete it, then pair again")
     if token:
         return f"Bearer {_clean(token, 'token')}"
     if kind == "air":

@@ -52,13 +52,15 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".txt": "text/plain; charset=utf-8"}
 SETUP_ONLY_GET = {"/api/ui/session", "/api/ui/setup", "/api/ui/setup/file"}
 SETUP_ONLY_POST = {"/api/ui/setup/file", "/api/ui/setup/start"}
-# Where the kit sends its logins, and which secrets it sends. Once a config has loaded, the page doesn't change
-# these: a person does, in a text editor on this machine. The page could otherwise point the station's tokens at
-# a server of its choosing.
+# Where the kit sends its logins, and which secrets it sends. While this machine holds any login, the page doesn't
+# change these: a person does, in a text editor. The page could otherwise point the station's tokens at a server of
+# its choosing. (Before the first token is paired there is nothing to send, so a new user sets them up here.)
 BINDINGS = ("station.api", "station.token_file", "station.air_token_file", "station.admin_env_file",
             "station.allow_plain_http", "writer.url", "writer.api_key_env", "ui.password_file")
-URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s\"'@]*:[^/\s\"'@]*@")
-CONFIG_ERRORS = (SystemExit, OSError, ValueError, TypeError, AttributeError)
+# Folders the page reads and writes in: never moved from the page (a Stop could land in the wrong folder).
+PLACES = ("ui.episodes", "outlets.file")
+URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s@]*:[^/\s@]*@")
+CONFIG_ERRORS = (SystemExit, OSError, ValueError, TypeError, AttributeError, RuntimeError)
 SETUP_ACTIONS = ("selfcheck", "say", "aircheck", "ids", "pair")
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
@@ -484,8 +486,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if s:
                 out.update(csrf=s["csrf"], version=self.st.version,
                            show=self.st.cfg.get("show", {}).get("name") or "", stationAdmin=self._station_admin(),
-                           setup=ui_setup.summary(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem,
-                                                  self.st.setup_only))
+                           setup=self._setup_summary())
             return self._send(200, out)
         if path == "/api/ui/station":
             return self._station()
@@ -1328,10 +1329,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _redirect(self, where):
         self._headers(303, "text/plain; charset=utf-8", 0, {"Location": where})
 
+    def _setup_summary(self):
+        try:
+            return ui_setup.summary(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem, self.st.setup_only)
+        except CONFIG_ERRORS + (KeyError,):       # every page needs the session: a count is never worth losing it
+            return None
+
     def _setup(self):
         if not self._signed_in():
             return self._error(401, "signed out")
-        g = ui_setup.gather(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem, self.st.setup_only)
+        try:
+            g = ui_setup.gather(self.st.cfg, self._root(), self.st.jobs, self.st.config_problem, self.st.setup_only)
+        except CONFIG_ERRORS as e:
+            return self._error(409, f"can't read the setup: {self._plain(e)}")
         g["stationAdmin"] = None if self.st.setup_only else self._station_admin()
         g["stationName"] = (self.st.cfg.get("station") or {}).get("name") or ""
         return self._send(200, json.loads(self.st.scrub_secrets(json.dumps(g))))
@@ -1358,8 +1368,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._root(), inside, label, None
 
     def _no_logins_in(self, text):
-        """The page never shows or takes a config with a login in it: a user:password in a URL, or a secret."""
-        if URL_LOGIN.search(text) or any(s in text for s in self.st.secrets()):
+        """The page never shows or takes a config with a login in it: a user:password in a URL, or a secret. Checked
+        on the text and, when it parses, on every value as TOML decodes it (escapes can't hide one)."""
+        secrets_known = self.st.secrets()
+        values = []
+        try:
+            values = list(_strings(tomllib.loads(text)))
+        except tomllib.TOMLDecodeError:
+            pass
+        def has_login(s):
+            if URL_LOGIN.search(s) or any(x in s for x in secrets_known):
+                return True
+            if "://" in s:
+                try:
+                    u = urllib.parse.urlsplit(s.strip())
+                    return u.username is not None or u.password is not None
+                except ValueError:
+                    return True
+            return False
+        if has_login(text) or any(has_login(v) for v in values):
             raise ValueError("this config has a login in it (a user:password in a URL, or a token): the page won't "
                              "show or save it. Move the login to its own file and edit the config in a text editor")
 
@@ -1370,10 +1397,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.st.setup_only:
             return
         new = tomllib.loads(text)
-        for key in BINDINGS:
-            if ui_setup.value_of(new, key) != ui_setup.value_of(self.st.cfg, key):
-                raise ValueError(f"{key} says where the kit sends its logins, or which: the page doesn't change it. "
-                                 "Edit it in a text editor on this machine; the page picks it up")
+        old = self.st.cfg
+        locked = ui_setup.logins_exist(old) or ui_setup.logins_exist(dict(new, _root=old["_root"], _path=old["_path"]))
+        for key in BINDINGS if locked else ():
+            if ui_setup.value_of(new, key) != ui_setup.value_of(old, key):
+                raise ValueError(f"{key} says where the kit sends its logins, or which, and this machine holds a "
+                                 "login: the page doesn't change it. Edit it in a text editor; the page picks it up")
+        for key in PLACES:
+            if ui_setup.value_of(new, key) != ui_setup.value_of(old, key):
+                raise ValueError(f"{key} is a folder the page works in: the page doesn't move it. Edit it in a text "
+                                 "editor and restart the page")
+        # the writer reads these and sends them to the model: a changed one must be a note the page could edit
+        probe = dict(new, _root=old["_root"], _path=old["_path"])
+        named = [((new.get("show") or {}).get("house_rules_file"), (old.get("show") or {}).get("house_rules_file"),
+                  "show.house_rules_file")]
+        for tag, host in (new.get("cast") or {}).items():
+            was = ((old.get("cast") or {}).get(tag) or {}).get("soul_file")
+            named.append((host.get("soul_file") if isinstance(host, dict) else None, was, f"cast.{tag}.soul_file"))
+        for now, was, key in named:
+            if now != was and now is not None and not ui_setup.inside(probe, now):
+                raise ValueError(f"{key}: a note is a .md or .txt file inside the config's folder, and never a login "
+                                 "file. Name another, or edit it in a text editor")
 
     def _setup_file(self):
         if not self._signed_in():
@@ -1398,6 +1442,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(400, "bad version")
         try:
             root, rel, label, check = self._setup_target(which)
+            if body.get("name") is not None and body.get("name") != rel:
+                raise editor.Conflict(f"the {label} now points at {rel}, not the file you opened: copy your text, "
+                                      "reload, and look again")
             if which == "config":
                 check = self._config_check
             new = editor.save_in(root, rel, body.get("text"), version, check)
@@ -1418,6 +1465,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "version": new, "message": self._plain(msg), "problem": problem})
 
     def _setup_start(self):
+        if not self.st.setup_only:
+            return self._error(409, "the config has loaded: edit it instead")
         p = Path(self.st.cfg["_path"])
         if os.path.lexists(p):
             return self._error(409, f"{p.name} exists already: edit it instead")
@@ -1439,7 +1488,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         tag = self._query("tag")
         if tag not in (self.st.cfg.get("cast") or {}):
             return self._error(404, "no such host")
-        fd = ui_setup.open_take(self._root(), tag)
+        check, _, _ = ui_setup.read_report(self.st.cfg, self._root(), "check", self.st.jobs)
+        fd = ui_setup.current_take(self._root(), tag, check)
         if fd is None:
             return self._error(404, "no test line for this host yet: Record a test line first")
         return self._stream(None, "audio/wav", fd)
@@ -1514,6 +1564,18 @@ class Server(http.server.ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+
+def _strings(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield str(k)
+            yield from _strings(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _strings(x)
 
 
 def config_stamp(path):
