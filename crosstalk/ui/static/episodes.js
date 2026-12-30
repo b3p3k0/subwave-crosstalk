@@ -52,27 +52,6 @@ function navLink(label, ep, tab, cls) {
   return a;
 }
 
-// ---- the top bar (the station, read every 5 s)
-
-async function readStation() {
-  try {
-    const s = await api("/api/ui/station");
-    const online = s.reachable && s.streamOnline && s.health && s.health.status === "on-air";
-    const bead = $("bead");
-    bead.className = online ? "bead on" : "bead";
-    const label = online ? "on air" : s.reachable ? "off air" : "on-air state unknown";
-    bead.setAttribute("aria-label", label);
-    bead.title = label;
-    $("livePill").hidden = !online;
-    const sh = s.show || {};
-    const ours = s.configuredShow && sh.id === s.configuredShow;
-    text("showOnAir", !s.reachable ? "offline" : sh.name ? (ours ? `${sh.name} · on air now` : sh.name) : "no show");
-    if (s.stationAt) text("clock", clockOf(Date.parse(s.stationAt)).slice(0, 5));
-  } catch (e) {
-    text("showOnAir", "offline");
-  }
-}
-
 // ---- Markdown, read safely: headings, tables, lists, paragraphs, **bold** and `code`. Never HTML, never links.
 
 function inline(parent, s) {
@@ -303,6 +282,32 @@ function factList(facts) {
   return ul;
 }
 
+// ---- outlets: each fact's sources, marked against the lists (preferred, banned)
+
+function outletsById(d) {
+  const m = {};
+  for (const f of (d.outlets && d.outlets.facts) || []) m[f.id] = f;
+  return m;
+}
+
+function sourceBadges(f) {
+  const box = el("div", "marks");
+  for (const s of f.sources) {
+    const kind = s.banned.length ? "danger" : s.preferred.length ? "ink" : "";
+    const b = badge(s.key, kind);
+    b.title = s.text + (s.banned.length ? " · banned" : s.preferred.length ? " · preferred" : "");
+    box.appendChild(b);
+  }
+  if (!f.sources.length) box.appendChild(el("span", "note-text", "no source given"));
+  return box;
+}
+
+function marksList(f) {
+  const box = el("div", "marks");
+  for (const m of f.marks) box.appendChild(badge(m, "danger"));
+  return box;
+}
+
 const TAB = {
   plan(d, box) {
     if (d.planMd) box.appendChild(doc(d.planMd, "Lineup"));
@@ -346,6 +351,16 @@ const TAB = {
   },
 
   facts(d, box) {
+    const byId = outletsById(d);
+    const oc = d.outlets || {};
+    const marked = (oc.facts || []).filter((f) => f.marks.length);
+    const sum = el("div", oc.error || marked.length ? "alert" : "alert calm");
+    if (oc.error) sum.textContent = `Outlet check: ${oc.error}`;
+    else sum.textContent = `Outlet check (preferred only ${oc.preferredOnly ? "on" : "off"}): `
+      + (marked.length ? `${marked.length} of ${(oc.facts || []).length} facts marked: `
+        + marked.map((f) => `${f.id} (${f.marks.join("; ")})`).join(" · ")
+        : `nothing marked in ${(oc.facts || []).length} facts.`) + " Edit the lists on the Outlets page.";
+    box.appendChild(sum);
     const card = el("div", "doc");
     const head = el("div", "card-head");
     head.append(el("span", "title", "Facts in the plans"), el("span", "sub", `${d.facts.length} facts · where each is used`));
@@ -356,7 +371,7 @@ const TAB = {
       const wrap = el("div", "table-wrap");
       const t = el("table", "table");
       const hr = el("tr");
-      ["ID", "Fact", "Planned in", "Said in"].forEach((h) => hr.appendChild(el("th", "", h)));
+      ["ID", "Fact", "Planned in", "Said in", "Outlets"].forEach((h) => hr.appendChild(el("th", "", h)));
       t.appendChild(el("thead")).appendChild(hr);
       const tb = t.appendChild(el("tbody"));
       for (const f of d.facts) {
@@ -367,6 +382,16 @@ const TAB = {
         const said = el("td", "num", f.usedIn.length ? f.usedIn.map((n) => `part ${n}`).join(", ") : "not said");
         if (!f.usedIn.length) said.classList.add("muted");
         tr.appendChild(said);
+        const o = byId[f.id];
+        const oc = el("td");
+        if (o) {
+          oc.appendChild(sourceBadges(o));
+          if (o.marks.length) oc.appendChild(marksList(o));
+          if (o.marks.length) tr.classList.add("flagged");
+        } else {
+          oc.appendChild(el("span", "note-text", "not on the sheet"));
+        }
+        tr.appendChild(oc);
         tb.appendChild(tr);
       }
       wrap.appendChild(t);
@@ -417,9 +442,28 @@ const TAB = {
       const lines = el("div", "script-lines");
       const side = el("div", "fact-side");
       side.append(el("div", "k", "Fact"), el("p", "note-text", "Pick a tag in the script to see its line from the plan."));
+      const byId = outletsById(d);
       const showFact = (id) => {
         side.replaceChildren(el("div", "k", `Fact ${id}`),
           el("p", "", p.facts[id] || "Not in this part's plan: check it before air."));
+        const o = byId[id];
+        side.appendChild(el("div", "k", "Sources"));
+        if (!o) {
+          side.appendChild(el("p", "note-text", "Not on the fact sheet (FACTS.md) or in a plan with its sources."));
+          return;
+        }
+        const ul = el("ul", "src-list");
+        for (const s of o.sources) {
+          const li = el("li");
+          const kind = s.banned.length ? "danger" : s.preferred.length ? "ink" : "";
+          li.append(badge(s.banned.length ? `banned · ${s.key}` : s.preferred.length ? `preferred · ${s.key}` : s.key, kind),
+                    el("span", "note-text", s.text));
+          ul.appendChild(li);
+        }
+        if (!o.sources.length) ul.appendChild(el("li", "note-text", "no source given"));
+        side.appendChild(ul);
+        if (o.marks.length) side.appendChild(marksList(o));
+        side.appendChild(el("p", "note-text", `From ${o.from}.`));
       };
       for (const para of p.text.replace(/\r\n?/g, "\n").split(/\n\s*\n/)) {
         const t = para.trim();

@@ -97,3 +97,24 @@ async function startShell() {
   });
   return s;
 }
+
+// The top bar on pages other than Today: the station, read when asked (the pages read it every 5 s).
+
+async function readStation() {
+  try {
+    const s = await api("/api/ui/station");
+    const online = s.reachable && s.streamOnline && s.health && s.health.status === "on-air";
+    const bead = $("bead");
+    bead.className = online ? "bead on" : "bead";
+    const label = online ? "on air" : s.reachable ? "off air" : "on-air state unknown";
+    bead.setAttribute("aria-label", label);
+    bead.title = label;
+    $("livePill").hidden = !online;
+    const sh = s.show || {};
+    const ours = s.configuredShow && sh.id === s.configuredShow;
+    text("showOnAir", !s.reachable ? "offline" : sh.name ? (ours ? `${sh.name} · on air now` : sh.name) : "no show");
+    if (s.stationAt) text("clock", clockOf(Date.parse(s.stationAt)).slice(0, 5));
+  } catch (e) {
+    text("showOnAir", "offline");
+  }
+}

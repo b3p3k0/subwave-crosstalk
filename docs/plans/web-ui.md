@@ -110,7 +110,7 @@ and can stop it; taking over from an agent comes later, if at all.
 | U1 | Server skeleton: `crosstalk ui`, static files, CSS tokens, the shell in Subwave's style, Host and Origin checks, the password | Built 2026-12-28 |
 | U2 | **Today**: the next episode to air, its pipeline read from the folder, the air board, the runner, activity; Stop the show; a note for the producer. `air status` and the page share one status function | Tests on built episode folders cover every part state; `air status` output is unchanged for readable folders (one deliberate change: a live pid that doesn't hold the lock no longer counts as in progress); stop and note pass the request checks |
 | U3 | **Episodes**, read-only: the list (next to air on top, then later ones; aired ones after, newest first) and each episode's tabs (plan, facts, drafts, script, second opinion, audio, air, sources page) | Every tab reads the example episode. Built 2026-12-30 |
-| U4 | **Outlets**: preferred and banned lists in one file, a Preferred only switch, and a check that marks facts citing a banned outlet (or, with Preferred only, no preferred one). `AGENTS.md` tells the producer to read the file first. **Seen in research**: outlets cited lately that are on neither list, each expandable to the facts it supplied (episode, fact, what it said, other sources for it, whether it aired), with Prefer and Ban (maintainer, 2026-12-29) | The check works from the CLI and the page |
+| U4 | **Outlets**: preferred and banned lists in one file, a Preferred only switch, and a check that marks facts citing a banned outlet (or, with Preferred only, no preferred one). `AGENTS.md` tells the producer to read the file first. **Seen in research**: outlets cited lately that are on neither list, each expandable to the facts it supplied (episode, fact, what it said, other sources for it, whether it aired), with Prefer and Ban (maintainer, 2026-12-29) | The check works from the CLI and the page. Built 2026-12-30 |
 | U5 | **Pre-production actions**: new episode, a plain text editor for plans and scripts, write, record, upload, dry run, clean up, sources page, each as its CLI command with its output; the Human in the loop gate | Each action runs its CLI command; a test station shows the result; nothing is pressed |
 | U6 | **Setup**: the station checklist in README order, pairing, cast | A new user can go from an empty config to a passing check in the page |
 | U7 | Docs (README, REFERENCE, TESTING, NOTICE), a second model's review of the whole, then the merge (the maintainer's call) | No Blocker or Required left |
@@ -191,6 +191,27 @@ Built 2026-12-30. Read only: nothing on the page writes, and the reads never fol
   by a small reader that makes headings, tables, lists and inline marks, never HTML or links. The sources
   marker's output path is never followed.
 - The page's JavaScript is checked in a browser (headless Chromium screenshots), not by automated tests.
+
+### U4 in detail
+
+Built 2026-12-30.
+
+- **One file**, `outlets.toml` beside the config (`[outlets] file` moves it): `preferred_only`, `[[preferred]]` and
+  `[[banned]]` entries, each an `address` with an optional `name` and `why`. An address is a web address
+  (`county.gov` matches it and `www.`; `*.example.com` matches it and every subdomain) or a name, matched as whole
+  words in a source's text. An address sits on one list at a time. Edits rewrite the file under a lock, atomically;
+  comments other than its header are not kept. A linked file is never read or written.
+- **`crosstalk outlets`**: `list`, `check EPISODE` (exit 1 when a fact is marked), `prefer`, `ban`, `remove`,
+  `only on|off`, `seen [--days 14]`. The page calls the same functions in-process (a local file, not the path to air).
+- **The check** reads each fact's sources from FACTS.md's table (ID and Sources columns), else from the last bracket of
+  the plan's fact line. A fact is marked when a source matches a banned entry, when Preferred only is on and no source
+  matches a preferred one, or when it has no source.
+- **The page** (`/outlets`): both lists with Add and ×, the Preferred only switch, and Seen in research: outlets cited
+  in episodes from the last 14 days that are on neither list, most cited first, each expandable to its facts (episode,
+  fact, how it was cited, the fact's other sources, and whether it aired), with Prefer and Ban.
+- **Episodes**: the Facts tab has an Outlets column and the check's summary; the Script tab's tag panel shows the
+  fact's sources, marked preferred or banned, and any marks.
+- `AGENTS.md`: read the outlets before research; run `outlets check` before writing.
 
 ## Later slices (not planned yet)
 

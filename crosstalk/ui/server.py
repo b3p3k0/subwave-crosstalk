@@ -24,7 +24,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from .. import air, config, episodes, http as kit_http
+from .. import air, config, episodes, outlets, http as kit_http
 
 STATIC = Path(__file__).resolve().parent / "static"
 DEFAULT_LISTEN = "127.0.0.1:8740"
@@ -37,6 +37,7 @@ MAX_SCRIPT = 200_000
 EVENT_FIELDS = ("t", "step", "part", "parts", "air_date", "reason", "note", "error")
 MAX_THREADS = 32
 MAX_LISTED = 100           # aired episodes in the list; older ones are counted, not shown
+SEEN_DAYS = 14             # Outlets: research from this many days back counts as recent
 READ_TIMEOUT = 15
 # A reverse proxy adds one of these. Seeing one on a page that has no password means the page is being
 # served to someone who isn't on this machine.
@@ -384,6 +385,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._page("index.html" if self._signed_in() else "signin.html")
         if path == "/episodes":
             return self._page("episodes.html" if self._signed_in() else "signin.html")
+        if path == "/outlets":
+            return self._page("outlets.html" if self._signed_in() else "signin.html")
         if path.startswith("/static/"):
             name = path[len("/static/"):]
             if name.endswith(".html"):          # the pages are served at / only, after the sign-in check
@@ -407,6 +410,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._episodes()
         if path == "/api/ui/episode":
             return self._episode_tab()
+        if path == "/api/ui/outlets":
+            return self._outlets()
         return self._error(404, "not found")
 
     def do_POST(self):
@@ -434,6 +439,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._stop(body)
         if path == "/api/ui/note":
             return self._note(body)
+        if path == "/api/ui/outlets":
+            return self._outlets_change(body)
         return self._error(404, "not found")
 
     def _signin(self, body):
@@ -737,6 +744,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                          for e in st["events"][-60:]][::-1])
             else:
                 out.update(episodes.tab(ep, name))
+                if name in ("facts", "script"):
+                    out["outlets"] = self._outlet_check(ep)
                 if name == "audio":
                     for p in out["parts"]:
                         found = self._audio_of(ep, p["part"])
@@ -750,6 +759,69 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except SystemExit:
             out["timezone"] = None
         return self._send(200, out)
+
+    # -- outlets: where research may look
+
+    def _outlet_check(self, ep):
+        """Each fact's sources marked against the lists, for the Facts and Script tabs."""
+        try:
+            lists = outlets.read(outlets.path_of(self.st.cfg))
+        except outlets.OutletError as e:
+            return {"error": self._plain(e), "facts": []}
+        facts = outlets.check(ep, lists)
+        return {"preferredOnly": lists["preferred_only"],
+                "facts": [{"id": f["id"], "fact": f["fact"][:600], "from": f["from"], "marks": f["marks"],
+                           "sources": [{k: (v[:400] if isinstance(v, str) else v) for k, v in src.items()}
+                                       for src in f["sources"]]} for f in facts[:400]]}
+
+    def _outlets_out(self, lists=None):
+        path = outlets.path_of(self.st.cfg)
+        out = {"file": path.name, "error": None}
+        try:
+            lists = lists or outlets.read(path)
+        except outlets.OutletError as e:
+            return dict(out, error=self._plain(e), preferredOnly=False, preferred=[], banned=[], seen=[])
+        out.update(preferredOnly=lists["preferred_only"], preferred=lists["preferred"], banned=lists["banned"])
+        try:
+            ac = air.air_cfg(self.st.cfg)
+            today = dt.datetime.now(ac["tz"]).date()
+
+            def aired(ep):
+                _, rows, _ = self._air_read(ep, ac)
+                return {r["part"]: r["state"] for r in rows or []}
+            out["seen"] = outlets.seen(self.st.episodes, lists, today, SEEN_DAYS, aired)
+            out["seenDays"] = SEEN_DAYS
+        except Exception as e:                      # the lists still show when research can't be read
+            out["seen"], out["seenError"] = [], f"Can't read recent research: {self._plain(e)}"
+        return out
+
+    def _outlets(self):
+        if not self._signed_in():
+            return self._error(401, "signed out")
+        return self._send(200, self._outlets_out())
+
+    def _outlets_change(self, body):
+        """prefer, ban, remove, or the preferred-only switch, through the functions `crosstalk outlets` uses."""
+        op = body.get("op")
+        path = outlets.path_of(self.st.cfg)
+        try:
+            if op == "prefer":
+                lists = outlets.prefer(path, body.get("address"), body.get("name") or "", body.get("why") or "")
+            elif op == "ban":
+                lists = outlets.ban(path, body.get("address"), body.get("why") or "")
+            elif op == "remove":
+                lists = outlets.remove(path, body.get("address"))
+            elif op == "only":
+                if not isinstance(body.get("on"), bool):
+                    return self._error(400, "say on or off")
+                lists = outlets.only(path, body["on"])
+            else:
+                return self._error(400, "unknown change")
+        except outlets.OutletError as e:
+            return self._error(400, self._plain(e))
+        except OSError as e:
+            return self._error(409, f"couldn't write {path.name}: {self._plain(e)}")
+        return self._send(200, dict(self._outlets_out(lists), ok=True))
 
     def _episode(self, body):
         return episodes.by_name(self.st.episodes, body.get("episode"))

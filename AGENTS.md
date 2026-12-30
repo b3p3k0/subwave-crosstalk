@@ -32,6 +32,8 @@ Rendering uses the same voice engine as the hosts on the live station. By "off-p
 | `python3 -m crosstalk write ...` | No | Yes |
 | `python3 -m crosstalk render ...` | No, though it uses the station's voice engine | Yes, off-peak |
 | `python3 -m crosstalk sources ...` | No | Yes |
+| `python3 -m crosstalk outlets list` / `outlets check EPISODE` / `outlets seen` | No | Yes |
+| `python3 -m crosstalk outlets prefer` / `ban` / `remove` / `only` | No, but it changes your operator's lists | Ask: the lists are your operator's call |
 | `python3 -m crosstalk air status EPISODE` | No | Yes |
 | `python3 -m crosstalk air run EPISODE --dry-run` | No | Yes |
 | `python3 -m crosstalk air upload EPISODE` | Yes. It adds files to the station. Once a run is scheduled, they'll air. | Ask every time unless your operator has given you standing permission in writing |
@@ -61,11 +63,11 @@ Start about a day before air. Any earlier and the news has too much time to chan
 
 1. Pick stories from the beats in `docs/TOPIC-POOL.md`. Don't lead with the same beat two days running. In `episodes/DATE/PLAN.md`, write down the lineup, what each part should do and how long it should run.
 
-2. Search widely. For world and national news, include outlets outside your country. Give each fact a line of its own with an ID, the outlet, the publication date and the date the event happened. Mark anything that might change before air. `examples/episode/FACTS.md` shows the shape.
+2. Read your operator's outlets first: `python3 -m crosstalk outlets list` (the file is `outlets.toml` beside the config). Look at preferred outlets first, and never cite a banned one. If Preferred only is on, every fact needs at least one preferred outlet among its sources. Otherwise, search widely. For world and national news, include outlets outside your country. Give each fact a line of its own with an ID, the outlet, the publication date and the date the event happened. Mark anything that might change before air. `examples/episode/FACTS.md` shows the shape.
 
 3. Make a `plans/partN.json` for each part using the format in `docs/REFERENCE.md#plans` (example: `examples/episode/plans/part1.json`). Keep each part to about a dozen facts at most. If there's a debate, give each guest the strongest case you can make for their side.
 
-4. Count the independent sources for every fact you've used and fix the plans where the sourcing falls short.
+4. Count the independent sources for every fact you've used and fix the plans where the sourcing falls short. Then run `python3 -m crosstalk outlets check episodes/DATE` and fix every fact it marks (a banned outlet, or no preferred one when Preferred only is on) before you write.
 
 5. Draft each part with `python3 -m crosstalk write episodes/DATE/plans/partN.json episodes/DATE/writing --seed S`. Try two or three seeds per part.
 

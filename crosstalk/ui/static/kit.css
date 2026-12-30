@@ -110,6 +110,7 @@ h1, h2, h3, p { margin: 0; }
 .empty .d { margin-top: 6px; font-size: 13px; color: var(--muted); }
 .alert { border: 1px solid var(--destructive); border-left-width: 3px; padding: 10px 14px; font-size: 13px; }
 .alert.warn { border-color: var(--accent); }
+.alert.calm { border-color: var(--line); }
 .alert b { font-weight: 700; }
 
 /* ---- sign-in (AdminSignIn.tsx, SignInForm.tsx) */
@@ -235,6 +236,30 @@ button.chip:hover { background: var(--ink); color: var(--bg); }
 .md .md-table td:first-child { white-space: nowrap; }
 .md-pre { margin: 0; padding: 10px; border: 1px solid var(--separator-strong); white-space: pre-wrap; font-family: var(--mono-font); font-size: 12px; }
 
+/* ---- Outlets */
+.grid-lists { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.card .card-head .head-btn { margin-left: auto; }
+.switch { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch .track { width: 34px; height: 18px; border: 1px solid var(--ink); position: relative; flex: none; }
+.switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; background: var(--ink); transition: left .15s; }
+.switch input:checked + .track { background: var(--accent); border-color: var(--accent); }
+.switch input:checked + .track::after { left: 18px; background: var(--on-accent); }
+.switch input:focus-visible + .track { outline: 1px solid var(--ring); outline-offset: 2px; }
+.switch input:disabled + .track { opacity: .5; }
+.disclose { font-family: var(--mono-font); font-size: 12px; text-align: left; }
+.table.seen tr.seen-row.open td { background: var(--accent-soft); }
+.table.seen tr.seen-detail > td { padding: 0; background: var(--card-bg); }
+.table.inner th { background: var(--bar-bg); }
+.table.inner td, .table.inner th { padding: 8px 14px; }
+.input.plain { padding-right: 12px; }
+.field > span { font-size: 12px; font-weight: 600; }
+.src-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 13px; }
+.src-list li { display: grid; gap: 4px; }
+.marks { display: flex; flex-wrap: wrap; gap: 6px; }
+.marks .badge { white-space: normal; text-transform: none; letter-spacing: .02em; }
+.table tr.flagged td:first-child { box-shadow: inset 3px 0 0 var(--destructive); }
+
 /* ---- dialogs (ui/alert-dialog.tsx, ui/dialog.tsx), on the native <dialog> */
 dialog.dialog { width: min(460px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--ink); background: var(--bg); color: var(--ink); }
 dialog.dialog::backdrop { background: color-mix(in oklab, var(--ink) 35%, transparent); }
@@ -256,6 +281,7 @@ dialog.dialog::backdrop { background: color-mix(in oklab, var(--ink) 35%, transp
   .admin-root .hs-strip.cols-4, .admin-root .hs-strip.cols-5 { display: grid; grid-template-columns: 1fr 1fr; }
   .run-strip { grid-template-columns: 1fr 1fr; }
   .grid2 { grid-template-columns: 1fr; }
+  .grid-lists { grid-template-columns: 1fr; }
   .steps { grid-template-columns: repeat(2, 1fr); }
   .script-grid { grid-template-columns: 1fr; }
   .fact-side { border-left: 0; border-top: 1px solid var(--line); position: static; }
