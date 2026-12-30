@@ -47,6 +47,7 @@ class Station:
         self.drafts = 0
         self.echo_token_on_play = False
         self.pair_code = "123456"    # the one pairing code that works, once
+        self.pair_once = True        # False (a demo): the code works every time
         self.pair_scopes = ["air", "read"]
         self.paired = []             # (code sent, name) for every pairing asked for
         self.issued = []             # tokens pairing handed out: they log in like the first one
@@ -166,7 +167,8 @@ def make_server(st, port=0, host="127.0.0.1"):
                 if not st.pair_code or body.get("code") != st.pair_code:
                     return self.send(403, {"error": f"bad or used pairing code {body.get('code')}" if st.pair_echo
                                            else "bad or used pairing code"})
-                st.pair_code = None
+                if st.pair_once:
+                    st.pair_code = None
                 st.issued.append(st.pair_token or f"swt_paired_{len(st.paired):04d}_secret")
                 return self.send(200, {"token": st.issued[-1], "scopes": st.pair_scopes})
             if not self.authed():
@@ -232,8 +234,10 @@ def main():
     ap.add_argument("--token", default=TOKEN)
     ap.add_argument("--show", default="s_xt")
     ap.add_argument("--personas", default="p_anchor", help="comma-separated persona ids")
+    ap.add_argument("--pair-code", default="123456", help="the pairing code that works (every time, for a demo)")
     a = ap.parse_args()
     st = Station(a.show, a.token, [p for p in a.personas.split(",") if p])
+    st.pair_code, st.pair_once = a.pair_code, False
     srv = make_server(st, a.port)
     print(f"test station on http://127.0.0.1:{srv.server_address[1]}/ (API at /api, writer at /v1/chat/completions)",
           flush=True)
