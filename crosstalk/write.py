@@ -138,7 +138,8 @@ def main(argv=None):
     if w.get("api_key_env"):
         key = os.environ.get(w["api_key_env"])
         if not key:
-            raise SystemExit(f"writer.api_key_env names {w['api_key_env']}, which is not set")
+            raise SystemExit("writer.api_key_env names a variable that isn't set (it takes the variable's name, "
+                             "not the key)")
         headers["Authorization"] = f"Bearer {key}"
     t0 = time.time()
     if "Authorization" in headers:

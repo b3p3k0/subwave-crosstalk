@@ -128,6 +128,8 @@ class Ears:
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{path.name}"\r\n'
                      "Content-Type: audio/wav\r\n\r\n".encode() + path.read_bytes() + b"\r\n")
         parts.append(f"--{boundary}--\r\n".encode())
+        from .http import check_scheme
+        check_scheme(self.url)
         req = urllib.request.Request(self.url, data=b"".join(parts),
                                      headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
         with urllib.request.urlopen(req, timeout=300) as r:

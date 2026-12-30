@@ -60,7 +60,9 @@ BINDINGS = ("station.api", "station.allow_plain_http", "writer.url", "writer.api
 LOGIN_FILES = ("station.token_file", "station.air_token_file", "station.admin_env_file", "ui.password_file")
 # Folders the page reads and writes in: never moved from the page (a Stop could land in the wrong folder).
 PLACES = ("ui.episodes", "outlets.file")
-URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/@\n\"]*@")    # any userinfo: spaces, quotes and all
+URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/@\n]*@")    # any userinfo: spaces, quotes and all
+URL_KEY = re.compile(r"(?i)://[^\s\"']*[?&](api[_-]?key|key|token|access[_-]?token|password|passwd|secret|sig|auth)=")
+ENV_LINE = re.compile(r"(?m)^\s*api_key_env\s*=\s*[\"']([^\"'\n]*)[\"']")
 CONFIG_ERRORS = (SystemExit, OSError, ValueError, TypeError, AttributeError, RuntimeError)
 SETUP_ACTIONS = ("selfcheck", "say", "aircheck", "ids", "pair")
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
@@ -1408,7 +1410,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         values.append(unescaped)
 
         def has_login(s):
-            if URL_LOGIN.search(s) or any(x in s for x in secrets_known):
+            if URL_LOGIN.search(s) or URL_KEY.search(s) or any(x in s for x in secrets_known):
                 return True
             if "://" in s:
                 try:
@@ -1417,7 +1419,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except ValueError:
                     return True
             return False
-        if has_login(text) or any(has_login(v) for v in values):
+        pasted = any(v and not config.ENV_NAME.fullmatch(v) for v in ENV_LINE.findall(unescaped))  # a key, not a name
+        if pasted or has_login(text) or any(has_login(v) for v in values):
             raise ValueError("this config has a login in it (a user:password in a URL, or a token): the page won't "
                              "show or save it. Move the login to its own file and edit the config in a text editor")
 

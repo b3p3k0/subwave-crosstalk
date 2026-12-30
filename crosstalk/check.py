@@ -94,7 +94,7 @@ def main(argv=None):
             # never echo the name: someone may have pasted the key itself there
             rows.append(("writer model server", "FAIL: writer.api_key_env names a variable that isn't set (it takes "
                                                 "the variable's name, not the key)"))
-        elif not w.get("model"):
+        elif not str(w.get("model") or "").strip():
             rows.append(("writer model server", "FAIL: writer.model is not set"))
         else:
             rows.append(("writer model server", reach(base + "/v1/models",

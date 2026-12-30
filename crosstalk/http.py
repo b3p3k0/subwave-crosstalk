@@ -29,6 +29,13 @@ class HTTPFailure(RuntimeError):
                                 + (f": {message[:160]}" if message else "")))
 
 
+def check_scheme(url):
+    """http and https only: a URL opener would also read file: and ftp: URLs."""
+    import urllib.parse
+    if urllib.parse.urlsplit(str(url)).scheme.lower() not in ("http", "https"):
+        raise HTTPFailure("GET", str(url), 0, "refused", "only http:// and https:// addresses are called")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise HTTPFailure(req.get_method(), req.full_url, code, "redirect refused",
@@ -40,6 +47,7 @@ _opener = urllib.request.build_opener(_NoRedirect)
 
 def call(method, url, data=None, headers=None, timeout=120):
     """Returns (bytes, content type). Raises HTTPFailure with only the server's short error fields."""
+    check_scheme(url)
     req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     try:
         with _opener.open(req, timeout=timeout) as r:

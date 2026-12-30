@@ -90,6 +90,8 @@ class Voices:
         else:
             body = {"model": self.model, "voice": voice, "input": text, "response_format": "wav"}
             url = f"{self.url}/v1/audio/speech"
+        from .http import check_scheme
+        check_scheme(url)
         req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=300) as r:

@@ -25,6 +25,7 @@ def load(path=None):
     cfg["_root"] = p.parent
     cfg["_path"] = p
     _check_shape(cfg)
+    _check_services(cfg)
     cast = cfg.get("cast") or {}
     if not cast:
         raise ConfigError("config has no [cast.*] hosts")
@@ -62,6 +63,22 @@ def _check_shape(cfg):
                 raise ConfigError(f"{t}.{k} must be text")
             if "\x00" in str((cfg.get(t) or {}).get(k, "")):
                 raise ConfigError(f"{t}.{k} has a NUL character in it")
+
+
+URL_KEYS = (("station", "api"), ("writer", "url"), ("voice", "url"), ("ears", "url"))
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _check_services(cfg):
+    """Every service the kit calls is http or https (never file: or anything else a URL opener would follow), and
+    writer.api_key_env is the name of a variable, not a key pasted in its place (never echoed)."""
+    for t, k in URL_KEYS:
+        url = (cfg.get(t) or {}).get(k)
+        if url and urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+            raise ConfigError(f"{t}.{k} must start with http:// or https://")
+    env = (cfg.get("writer") or {}).get("api_key_env")
+    if env and not ENV_NAME.fullmatch(env):
+        raise ConfigError("writer.api_key_env takes the name of an environment variable, not the key itself")
 
 
 def fingerprint(cfg):

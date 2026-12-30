@@ -1006,7 +1006,11 @@ def test_a_key_pasted_where_its_name_goes_is_never_echoed(desk, tmp_path):
     touch_config(desk, 'model = "test"', 'model = "test"\napi_key_env = "sk-pasted-key-value-123"')
     job = desk.run({"action": "selfcheck"})
     assert job["code"] == 1 and "sk-pasted-key-value-123" not in job["output"]
-    assert "sk-pasted-key-value-123" not in (tmp_path / "ui-jobs" / "setup-check.json").read_text()
+    rep = tmp_path / "ui-jobs" / "setup-check.json"
+    assert not rep.exists() or "sk-pasted-key-value-123" not in rep.read_text()
+    code, out = desk.get("/api/ui/setup/file?file=config")
+    assert code == 409 and "sk-pasted-key-value-123" not in json.dumps(out)
+    assert "sk-pasted-key-value-123" not in json.dumps(desk.get("/api/ui/setup")[1])
 
 
 @pytest.mark.parametrize("where", [".", "./"])
@@ -1052,3 +1056,52 @@ def test_a_check_report_with_an_empty_host_record_doesnt_count(desk, tmp_path):
     body["hosts"]["ANCHOR"] = {}
     rep.write_text(json.dumps(body))
     assert not desk.get("/api/ui/setup")[1]["checks"]["check"]["reported"]
+
+
+# ---- the review's findings (seventh pass)
+
+@pytest.mark.parametrize("key", ["ears", "voice"])
+def test_a_service_address_must_be_http(desk, key):
+    touch_config(desk, "[writer]", f'[{key}]\nurl = "file:///etc/hostname"\n\n[writer]')
+    g = desk.get("/api/ui/setup")[1]
+    assert "http" in (g["configProblem"] or "")
+
+
+def test_the_kit_never_opens_a_non_http_url():
+    from crosstalk import http
+    with pytest.raises(http.HTTPFailure):
+        http.call("GET", "file:///etc/hostname")
+
+
+def test_an_escaped_quote_in_a_url_password_is_found(bare):
+    b = bare('[station\napi = "http://u:p\\"q@127.0.0.1/api"\n')
+    assert b.get("/api/ui/setup/file?file=config")[0] == 409
+
+
+def test_a_key_in_a_url_query_is_neither_shown_nor_edited(desk):
+    touch_config(desk, '/v1/chat/completions"', '/v1/chat/completions?api_key=sk-query-secret-999"')
+    g = desk.get("/api/ui/setup")[1]
+    assert "sk-query-secret-999" not in json.dumps(g)
+    code, out = desk.get("/api/ui/setup/file?file=config")
+    assert code == 409 and "sk-query-secret-999" not in json.dumps(out)
+
+
+def test_a_latest_start_before_its_part_is_not_ready(desk):
+    touch_config(desk, 'latest_start = ["12:05:00", "12:20:00"]', 'latest_start = ["11:55:00", "12:20:00"]')
+    g = desk.get("/api/ui/setup")[1]
+    assert not next(r for r in g["config"] if r["key"] == "air.latest_start")["ok"]
+
+
+def test_check_fails_on_a_blank_writer_model(desk):
+    touch_config(desk, 'model = "test"', 'model = "   "')
+    assert desk.run({"action": "selfcheck"})["code"] == 1
+
+
+def test_a_check_report_with_a_null_host_doesnt_count(desk, tmp_path):
+    desk.run({"action": "selfcheck"})
+    rep = tmp_path / "ui-jobs" / "setup-check.json"
+    body = json.loads(rep.read_text())
+    body["hosts"]["ANCHOR"] = None
+    rep.write_text(json.dumps(body))
+    code, g = desk.get("/api/ui/setup")
+    assert code == 200 and not g["checks"]["check"]["reported"]

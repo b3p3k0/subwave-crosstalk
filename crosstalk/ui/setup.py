@@ -96,12 +96,17 @@ def _no_login(url):
     """A URL without any user:password in it."""
     try:
         u = urllib.parse.urlsplit(url)
-        if u.username is None and u.password is None:
-            return url
         host = f"[{u.hostname}]" if ":" in (u.hostname or "") else (u.hostname or "")
-        return urllib.parse.urlunsplit((u.scheme, host + (f":{u.port}" if u.port else ""), u.path, u.query, ""))
+        # no user:password, and no query (a key can ride there): shown, never sent anywhere
+        return urllib.parse.urlunsplit((u.scheme, host + (f":{u.port}" if u.port else ""), u.path, "", ""))
     except (ValueError, TypeError):
         return "(not a URL)"
+
+
+def _secs(clock):
+    """HH:MM or HH:MM:SS as seconds after midnight, or None."""
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", str(clock))
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0) if m else None
 
 
 def config_rows(cfg):
@@ -114,8 +119,11 @@ def config_rows(cfg):
         shown = " · ".join(", ".join(map(str, v)) if isinstance(v, list) else str(v) for v in vals if v not in (None, ""))
         out.append({"key": " · ".join(keys), "value": shown, "ok": all(v not in (None, "", []) for v in vals)})
     times, latest = _value(cfg, "air.part_times"), _value(cfg, "air.latest_start")
+    pairs_ok = isinstance(latest, list) and isinstance(times, list) and len(latest) == len(times) > 0 and \
+        all(_secs(late) is not None and _secs(start) is not None and _secs(late) >= _secs(start)
+            for start, late in zip(times, latest))
     out.append({"key": "air.latest_start", "value": ", ".join(map(str, latest)) if isinstance(latest, list) else "",
-                "ok": isinstance(latest, list) and isinstance(times, list) and len(latest) == len(times) > 0})
+                "ok": pairs_ok})
     cast = cfg.get("cast") or {}
     out.insert(2, {"key": "[cast.*]", "value": ", ".join(cast), "ok": bool(cast)})
     return out
@@ -253,7 +261,8 @@ def _well_formed(rep, which, cfg=None):
         names = [r.get("name") for r in rep["rows"]]
         if not all(isinstance(n, str) for n in names):
             return False
-        if not all(isinstance(h.get("ok"), bool) for h in rep["hosts"].values()):
+        if not all(isinstance(h, dict) and isinstance(h.get("ok"), bool) and "persona" in h
+                   for h in rep["hosts"].values()):
             return False
         if table(cfg, "show").get("house_rules_file") and "house rules" not in names:
             return False
