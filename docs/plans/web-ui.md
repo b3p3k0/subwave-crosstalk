@@ -274,17 +274,19 @@ it; if a cancelled upload's undo is refused by the station and the disk refuses 
 and STOP is the last resort; Human in the loop is a step in the workflow, not a lock; secrets shorter than six
 characters are not redacted.
 
-### U6 in detail (draft, waiting on the maintainer's look at the mockup)
+### U6 in detail (mockup agreed 2026-12-30; all five picks kept)
 
 - **One page, `/setup`**, in the README's order: this machine, the config, logins, hosts, station setup, check. Each
   step says what it checks, how the page knows, and how to fix it; a count of steps ready shows in the nav.
+- **This machine:** each tool with its path and version (ffmpeg, ffprobe, numpy, Python), not just "found".
 - **No config yet:** `crosstalk ui` starts anyway and opens only Setup, with "Start from the example" (copies
   `crosstalk.example.toml` beside the kit, then opens it in the editor). Everything else waits until the config loads.
 - **The config is edited as the file**, in the U5 editor: comments kept, version-checked saves. A save that isn't TOML is
   refused; one the kit can't load is saved, and the problem shows on the page.
 - **Logins:** each token's state (paired, file mode). Pair takes the six-digit code in a dialog and runs
   `crosstalk pair prep|air` with the code on its standard input, never on a command line or in a log.
-- **Hosts:** each `[cast.TAG]`: persona on the station or not, character note (edit), voice. "Record a test line" runs
+- **Hosts:** each `[cast.TAG]`: persona id, on the station (its own column), character note (edit), voice. Edit note and
+  Listen sit in a fixed column; with no take yet, Listen is greyed out, not hidden. "Record a test line" runs
   `crosstalk check --say` and plays each take from `check-voices/`.
 - **Station setup:** what `air check` can see (ratio, show, persona, clock) is checked; what it can't (mixer restarted,
   banter off, maximum track length) is listed as the person's step, with a link to the station admin. No ticks: the
