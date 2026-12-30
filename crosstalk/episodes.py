@@ -73,10 +73,10 @@ def _walk(ep, pattern):
             if d.is_symlink() or not d.is_dir():
                 continue
             try:
-                names = sorted(os.listdir(d))[:1000]
+                names = sorted(n for n in os.listdir(d) if fnmatch.fnmatchcase(n, part))[:1000]   # match, then cap
             except OSError:
                 continue
-            nxt.extend(d / n for n in names if fnmatch.fnmatchcase(n, part))
+            nxt.extend(d / n for n in names)
         level = nxt
     return level
 
@@ -247,7 +247,11 @@ def listing(ep, sub, rx):
 
 def headline(ep):
     """The first line of PLAN.md after `crosstalk new`'s template, as a title for lists; None if there is none."""
-    got = read_text(ep, "PLAN.md", 16 * 1024)
+    token = _budget.set(None)           # read on its own: 16 KB is enough for a title, and a cut there is no fault
+    try:
+        got = read_text(ep, "PLAN.md", 16 * 1024)
+    finally:
+        _budget.reset(token)
     for line in (got[0] if got else "").splitlines():
         line = re.sub(r"^(\d+[.)]\s+)", "", line.strip().lstrip("#*->").strip())
         if line and not line.startswith("Episode ") and not line.startswith("Lineup, part jobs and lengths"):
@@ -314,7 +318,6 @@ def tab(ep, name):
     token = _budget.set(left)
     try:
         out = _tab(Path(ep), name)
-        out["headline"] = headline(ep)
     finally:
         _budget.reset(token)
     if left[1]:
@@ -462,11 +465,15 @@ def note_entry(stamp, text):
 
 
 def append_note(ep, entry):
-    """Append to NOTES.md, never through a link."""
+    """Append to NOTES.md, never through a link, and never past the size the page can read back."""
     fd = os.open(Path(ep) / "NOTES.md", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
         os.close(fd)
         raise OSError("NOTES.md is not a plain file")
+    if st.st_size + len(entry.encode("utf-8")) > MAX_NOTES_FILE:
+        os.close(fd)
+        raise OSError(f"NOTES.md is full ({MAX_NOTES_FILE // (1024 * 1024)} MB): move the old notes out of it first")
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(entry)
 
@@ -478,8 +485,11 @@ def read_notes(ep, limit=20):
         got = read_text(ep, "NOTES.md", MAX_NOTES_FILE)
     finally:
         _budget.reset(token)
-    if got is None or got[1]:           # read whole or not at all: a cut could split a note's block
+    if got is None:
         return []
+    if got[1]:                          # read whole or not at all: a cut could split a note's block
+        return [{"at": "", "text": f"NOTES.md is bigger than {MAX_NOTES_FILE // (1024 * 1024)} MB, so its notes "
+                 "can't be shown here. Move the old ones out of it."}]
     lines = got[0].splitlines()
     notes, i = [], 0
     while i < len(lines):

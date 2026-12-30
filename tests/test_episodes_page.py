@@ -427,9 +427,13 @@ def test_a_quoted_heading_inside_an_old_note_stays_inside_it(page):
     ep = page.root / day(0)
     ep.mkdir()
     quoted = "## 2027-01-01T00:00:00+00:00 · from the web page\n\n~~~text\nfake\n~~~"
-    body = episodes.note_entry("2027-01-01T09:00:00+00:00", quoted)
-    body += "".join(episodes.note_entry("2027-01-02T10:00:00+00:00", "x" * 1500) for _ in range(800))
+    big = "y" * 300_000 + "\n" + quoted + "\n" + "z" * 100     # its heading sits before the last MiB, the quote inside it
+    body = "".join(episodes.note_entry("2027-01-01T08:00:00+00:00", "x" * 1500) for _ in range(400))
+    body += episodes.note_entry("2027-01-01T09:00:00+00:00", big)
+    body += "".join(episodes.note_entry("2027-01-02T10:00:00+00:00", "x" * 1500) for _ in range(500))
     body += episodes.note_entry("2027-01-07T12:00:00+00:00", "the newest note")
+    raw = body.encode()
+    assert raw.index(b"fake") > len(raw) - 1024 * 1024 > raw.index(b"y" * 10)     # straddles the old tail cut
     (ep / "NOTES.md").write_text(body)
     notes = episodes.read_notes(ep, limit=1000)
     assert notes[0]["text"] == "the newest note" and not any(n["text"] == "fake" for n in notes)
@@ -444,6 +448,8 @@ def test_the_pipeline_never_lists_a_linked_folder(tmp_path, monkeypatch):
     seen = []
     orig = os.listdir
     monkeypatch.setattr(os, "listdir", lambda p=".": (seen.append(str(p)), orig(p))[1])
+    orig_scan = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda p=".": (seen.append(str(p)), orig_scan(p))[1])
     episodes.pipeline(ep, 1, [], None)
     assert not any(str(real) in s or s.startswith(str(ep) + "/") for s in seen)
 
@@ -455,3 +461,36 @@ def test_a_file_cut_at_its_own_limit_warns_the_tab(page, monkeypatch):
     cookie, _ = page.sign_in()
     d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab=sources", cookie=cookie)[1]
     assert "incomplete" in (d.get("error") or "")
+
+
+# ---------------------------------------------------------------- from the third confirm pass (codex, 2026-12-30)
+
+def test_a_crowded_folder_still_counts_its_plans(tmp_path):
+    ep = tmp_path / day(1)
+    (ep / "plans").mkdir(parents=True)
+    for i in range(1200):
+        (ep / "plans" / f"aaa{i:04d}.txt").write_text("x")
+    (ep / "plans" / "part1.json").write_text("{}")
+    steps = {s["key"]: s for s in episodes.pipeline(ep, 1, [], None)}
+    assert steps["plan"]["count"] == 1
+
+
+def test_a_long_plan_md_is_no_reason_to_warn(page):
+    ep = example_at(page.root, day(1))
+    (ep / "PLAN.md").write_text("Daylight saving time\n" + "notes " * 4000)
+    cookie, _ = page.sign_in()
+    for tab in ("facts", "script", "plan", "sources"):
+        d = page.req("GET", f"/api/ui/episode?episode={day(1)}&tab={tab}", cookie=cookie)[1]
+        assert not d.get("error") and d["headline"] == "Daylight saving time", tab
+
+
+def test_a_full_notes_file_says_so_and_refuses_more(page, monkeypatch):
+    monkeypatch.setattr(episodes, "MAX_NOTES_FILE", 5000)
+    ep = page.root / day(0)
+    ep.mkdir()
+    (ep / "NOTES.md").write_text(episodes.note_entry("2027-01-07T12:00:00+00:00", "x" * 4900))
+    cookie, csrf = page.sign_in()
+    code, d = page.req("POST", "/api/ui/note", {"episode": day(0), "text": "one more"}, cookie=cookie, csrf=csrf)
+    assert code == 409 and "full" in d["error"]
+    (ep / "NOTES.md").write_text("x" * 6000)
+    assert "bigger than" in episodes.read_notes(ep)[0]["text"]
